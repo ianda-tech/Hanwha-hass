@@ -156,8 +156,135 @@ def device_info_from_flat(flat: dict[str, str]) -> DeviceInfo:
     )
 
 
+_PROFILE_LEAVES = frozenset(
+    {
+        "name",
+        "encodingtype",
+        "resolution",
+        "framerate",
+        "bitrate",
+        "bitratecontroltype",
+        "govlength",
+        "wisestream",
+        "wisestreammode",
+    }
+)
+_IMAGE_LEAVES = frozenset(
+    {
+        "daynightmode",
+        "compensationmode",
+        "wdrlevel",
+        "wdrmode",
+        "brightness",
+        "contrast",
+        "sharpness",
+        "saturation",
+        "defogmode",
+        "defoglevel",
+        "irmode",
+        "ledmode",
+        "irledmode",
+        "mode",
+        "level",
+        "horizontalflip",
+        "verticalflip",
+        "rotate",
+        "dnrmode",
+        "dnrlevel",
+        "ssnrmode",
+        "ssnrlevel",
+        "noisereduction",
+        "noisereductionmode",
+        "noisereductionlevel",
+        "exposuremode",
+        "agcmode",
+        "agclevel",
+        "shutter",
+        "shutterspeed",
+        "iris",
+        "irismode",
+    }
+)
+_POLICY_LEAVES = frozenset(
+    {
+        "defaultprofile",
+        "recordprofile",
+        "eventprofile",
+        "liveprofile",
+        "networkprofile",
+    }
+)
+_CODEC_NODES = frozenset({"h264", "h265", "mjpeg", "mpeg4"})
+
+
+def normalize_flat(flat: dict[str, str]) -> dict[str, str]:
+    """Add ``Channel.N`` aliases for CGI 2.6 JSON lists.
+
+    A JSON body such as ``VideoProfiles[0].Profile = 1`` does not use the
+    text form ``Channel.0.Profile.1.EncodingType``. Both shapes are kept.
+    """
+    result = dict(flat)
+    groups: dict[str, dict[str, str]] = {}
+    for key, value in flat.items():
+        parent, separator, leaf = key.rpartition(".")
+        if not separator:
+            continue
+        groups.setdefault(parent, {})[leaf] = value
+
+    def _inherited(parent: str, *names: str) -> int | None:
+        current = parent
+        while current:
+            found = _int_field(groups.get(current, {}), *names)
+            if found is not None:
+                return found
+            if "." not in current:
+                break
+            current = current.rsplit(".", 1)[0]
+        return None
+
+    for parent, fields in groups.items():
+        channel = _int_field(fields, "Channel")
+        if channel is None:
+            channel = _inherited(parent.rsplit(".", 1)[0] if "." in parent else "", "Channel")
+        profile_id = _int_field(fields, "Profile", "ProfileID")
+        if profile_id is None:
+            profile_id = _inherited(
+                parent.rsplit(".", 1)[0] if "." in parent else "",
+                "Profile",
+                "ProfileID",
+            )
+        codec = parent.rsplit(".", 1)[-1]
+        codec_prefix = codec if codec.lower() in _CODEC_NODES else None
+        if channel is None and profile_id is None:
+            continue
+        if channel is None:
+            channel = 0
+        for leaf, value in fields.items():
+            if leaf.lower() in {"channel", "profile", "profileid"} or value == "":
+                continue
+            leaf_name = f"{codec_prefix}.{leaf}" if codec_prefix else leaf
+            lowered = leaf.lower()
+            if profile_id is not None and (
+                lowered in _PROFILE_LEAVES or codec_prefix is not None
+            ):
+                alias = f"Channel.{channel}.Profile.{profile_id}.{leaf_name}"
+                result.setdefault(alias, value)
+            elif profile_id is None and lowered in _IMAGE_LEAVES | _POLICY_LEAVES:
+                result.setdefault(f"Channel.{channel}.{leaf_name}", value)
+    return result
+
+
+def _int_field(fields: dict[str, str], *names: str) -> int | None:
+    wanted = {name.lower() for name in names}
+    for key, value in fields.items():
+        if key.lower() in wanted:
+            return _optional_int(value)
+    return None
+
+
 def profiles_from_flat(flat: dict[str, str]) -> list[VideoProfile]:
     """Build video profiles from dotted profile keys."""
+    flat = normalize_flat(flat)
     found: dict[tuple[int, int], dict[str, str]] = {}
     for key, value in flat.items():
         match = _PROFILE_FIELD.match(key)
@@ -185,6 +312,7 @@ def profiles_from_flat(flat: dict[str, str]) -> list[VideoProfile]:
 
 def policies_from_flat(flat: dict[str, str]) -> list[ProfilePolicy]:
     """Build profile policy records."""
+    flat = normalize_flat(flat)
     found: dict[int, dict[str, int | None]] = {}
     for key, value in flat.items():
         match = _POLICY_FIELD.match(key)
@@ -337,9 +465,11 @@ def attribute_flags_from_xml(text: str) -> dict[str, str]:
     flags: dict[str, str] = {}
     for element in root.iter():
         name = element.tag.rsplit("}", 1)[-1]
-        key = wanted.get(name.lower())
-        if key and element.text and element.text.strip():
-            flags[key] = element.text.strip()
+        named = element.attrib.get("name") or name
+        key = wanted.get(named.lower()) or wanted.get(name.lower())
+        text = (element.text or "").strip() or element.attrib.get("value", "").strip()
+        if key and text:
+            flags[key] = text
     return flags
 
 

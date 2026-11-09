@@ -51,6 +51,13 @@ _PARAMETER_TAGS = frozenset(
         "govlength",
         "wisestream",
         "wisestreammode",
+        "exposuremode",
+        "agcmode",
+        "agclevel",
+        "shutter",
+        "shutterspeed",
+        "iris",
+        "irismode",
     }
 )
 
@@ -96,10 +103,13 @@ def _walk_xml(
     ancestors: list[str],
     found: dict[str, ParameterCapability],
 ) -> None:
-    name = _local(element.tag)
+    tag = _local(element.tag)
+    name = _node_name(element)
     path = ancestors + [name]
-    if name == "parameter" or name.lower() in _PARAMETER_TAGS:
-        spec = _from_parameter(element, path)
+    if tag.lower() == "parameter" or name.lower() in _PARAMETER_TAGS:
+        # The parameter's own name is not an ancestor. WiseStream would
+        # otherwise be read as the wisestream submenu.
+        spec = _from_parameter(element, ancestors)
         if spec is not None:
             found[spec.key] = spec
     for child in list(element):
@@ -118,8 +128,7 @@ def _from_parameter(
     prefixed = _codec_prefix(path)
     full_name = f"{prefixed}.{raw_name}" if prefixed else raw_name
     options = _enum_items(element)
-    minimum = _number_child(element, "minimum") or _number_attr(element, "min")
-    maximum = _number_child(element, "maximum") or _number_attr(element, "max")
+    minimum, maximum = _limits(element)
     if not options and element.text and element.text.strip():
         options, minimum, maximum = _interpret_inline(
             element.text.strip(), minimum, maximum
@@ -185,14 +194,41 @@ def _codec_prefix(path: list[str]) -> str | None:
     return None
 
 
+def _node_name(element: ET.Element) -> str:
+    """Use the SUNAPI ``name`` attribute for cgi, submenu, action and parameter."""
+    tag = _local(element.tag)
+    named = element.attrib.get("name")
+    if named and tag.lower() in {"cgi", "submenu", "action", "parameter", "group"}:
+        return named
+    return tag
+
+
 def _enum_items(element: ET.Element) -> list[str]:
     items: list[str] = []
     for child in element.iter():
-        if _local(child.tag).lower() in {"item", "option", "value", "enumerationitem"}:
-            text = (child.text or "").strip()
+        if _local(child.tag).lower() in {
+            "item",
+            "option",
+            "value",
+            "enumerationitem",
+            "entry",
+        }:
+            text = (child.text or "").strip() or child.attrib.get("value", "").strip()
             if text and text not in items:
                 items.append(text)
     return items
+
+
+def _limits(element: ET.Element) -> tuple[float | None, float | None]:
+    minimum = _number_child(element, "minimum") or _number_attr(element, "min")
+    maximum = _number_child(element, "maximum") or _number_attr(element, "max")
+    for child in element.iter():
+        for key, value in child.attrib.items():
+            if key.lower() == "min" and minimum is None:
+                minimum = _as_float(value)
+            elif key.lower() == "max" and maximum is None:
+                maximum = _as_float(value)
+    return minimum, maximum
 
 
 def _number_child(element: ET.Element, name: str) -> float | None:

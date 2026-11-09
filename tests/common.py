@@ -103,6 +103,7 @@ class FakeSunapi:
         self.snapshot_calls = 0
         self.queue: asyncio.Queue = asyncio.Queue()
         self.auth_blocked = False
+        self.collection_warnings: list[str] = []
         FakeSunapi.created.append(self)
 
     async def open(self) -> None:

@@ -180,6 +180,7 @@ async def test_options_flow(hass: HomeAssistant, monkeypatch) -> None:
             OPT_SUB_STREAM: False,
             OPT_DIAGNOSTICS: False,
             "allow_configuration_changes": False,
+            "ai_auto_off_seconds": 10,
         },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY

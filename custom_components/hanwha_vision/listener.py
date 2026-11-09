@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from collections.abc import Callable
+from dataclasses import replace
 import logging
 import random
 from datetime import datetime
@@ -13,9 +14,10 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from .const import EVENT_HANWHA_VISION
+from .const import DEFAULT_AI_AUTO_OFF, EVENT_HANWHA_VISION, OPT_AI_AUTO_OFF
 from .hanwha_sunapi.client import SunapiClient
 from .hanwha_sunapi.errors import SunapiAccountLocked, SunapiAuthError, SunapiError
+from .hanwha_sunapi.events import TRANSIENT_KINDS
 from .hanwha_sunapi.models import HanwhaEvent
 
 _LOGGER = logging.getLogger(__name__)
@@ -56,6 +58,8 @@ class HanwhaEventListener:
         self._stop = asyncio.Event()
         self._task: asyncio.Task | None = None
         self._refresh_scheduled = False
+        self._off_tasks: dict[tuple[Any, ...], asyncio.Task] = {}
+        self._off_generation: dict[tuple[Any, ...], int] = {}
 
     @property
     def unknown_events(self) -> list[str]:
@@ -140,9 +144,21 @@ class HanwhaEventListener:
             self.hass, self._run(), name="hanwha_vision_event_stream"
         )
 
+    @property
+    def auto_off_seconds(self) -> float:
+        """How long a pulse detection stays on after the last true event."""
+        raw = self.entry.options.get(OPT_AI_AUTO_OFF, DEFAULT_AI_AUTO_OFF)
+        try:
+            return max(0.0, float(raw))
+        except (TypeError, ValueError):
+            return float(DEFAULT_AI_AUTO_OFF)
+
     async def async_stop(self) -> None:
         """Stop the stream."""
         self._stop.set()
+        for task in list(self._off_tasks.values()):
+            task.cancel()
+        self._off_tasks.clear()
         task = self._task
         self._task = None
         if task is not None and not task.done():
@@ -154,9 +170,23 @@ class HanwhaEventListener:
         self.connected = False
 
     def apply(self, events: list[HanwhaEvent], *, trigger: bool) -> None:
-        """Store events, optionally fire bus and event-entity callbacks."""
+        """Store events, optionally fire bus and event-entity callbacks.
+
+        ``trigger`` is false for the connect-time snapshot. Object, face and
+        counting states in that snapshot are not restored: the camera keeps
+        the last ``true`` forever. A later live ``true`` starts the auto-off.
+        """
+        if not trigger:
+            self._drop_transient()
         for event in events:
-            self._remember(event)
+            stored = event
+            if (
+                not trigger
+                and event.kind in TRANSIENT_KINDS
+                and event.state is True
+            ):
+                stored = replace(event, state=False)
+            self._remember(stored, arm=trigger)
             for callback in list(self._discovery):
                 callback(event)
             if trigger:
@@ -182,7 +212,7 @@ class HanwhaEventListener:
                     if self._stop.is_set():
                         break
                     self.connected = True
-                    self.apply([event], trigger=True)
+                    self.apply([event], trigger=not event.snapshot)
                     attempt = 0
             except asyncio.CancelledError:
                 raise
@@ -220,7 +250,7 @@ class HanwhaEventListener:
         )
         self.entry.async_start_reauth(self.hass)
 
-    def _remember(self, event: HanwhaEvent) -> None:
+    def _remember(self, event: HanwhaEvent, *, arm: bool) -> None:
         if event.kind == "unknown":
             label = event.sub_type or event.event_name
             if label and label not in self._unknown:
@@ -232,6 +262,51 @@ class HanwhaEventListener:
         key = (event.channel, event.kind, event.rule_id)
         self._states[key] = event.state
         self._events[key] = event
+        if event.kind not in TRANSIENT_KINDS:
+            return
+        if event.state and arm:
+            self._arm_auto_off(key)
+        else:
+            self._cancel_auto_off(key)
+
+    def _drop_transient(self) -> None:
+        """Clear pulse detections left on by a previous session."""
+        for key in list(self._states):
+            if key[1] in TRANSIENT_KINDS and self._states[key]:
+                self._states[key] = False
+                self._cancel_auto_off(key)
+
+    def _arm_auto_off(self, key: tuple[Any, ...]) -> None:
+        delay = self.auto_off_seconds
+        self._cancel_auto_off(key)
+        if delay <= 0:
+            return
+        generation = self._off_generation.get(key, 0) + 1
+        self._off_generation[key] = generation
+        self._off_tasks[key] = self.hass.async_create_task(
+            self._auto_off(key, generation, delay)
+        )
+
+    def _cancel_auto_off(self, key: tuple[Any, ...]) -> None:
+        self._off_generation[key] = self._off_generation.get(key, 0) + 1
+        task = self._off_tasks.pop(key, None)
+        if task is not None and not task.done():
+            task.cancel()
+
+    async def _auto_off(
+        self, key: tuple[Any, ...], generation: int, delay: float
+    ) -> None:
+        try:
+            await asyncio.sleep(delay)
+        except asyncio.CancelledError:
+            return
+        if self._off_generation.get(key) != generation:
+            return
+        self._off_tasks.pop(key, None)
+        if not self._states.get(key):
+            return
+        self._states[key] = False
+        self._notify()
 
     def _publish(self, event: HanwhaEvent) -> None:
         self.hass.bus.async_fire(

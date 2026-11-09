@@ -91,7 +91,9 @@ The script exits with code 2 on HTTP 490 and does not try again. It never sends 
 
 ## Configuration changes
 
-Version 0.2.0 can change image and stream settings when **Allow configuration changes** is on. New installs leave it off. Turn it on under the integration options. The controls appear on the camera device in the configuration category.
+Version 0.2.1 can change image and stream settings when **Allow configuration changes** is on. New installs leave it off. Turn it on under the integration options. The controls appear on the camera device in the configuration category. Ranges come from the camera. If the camera returns none, Home Assistant raises a repair and the diagnostics download shows `profile_count`, `capability_count` and `view_keys`.
+
+Person, face, plate and vehicle detections turn off about 10 seconds after the last report. The camera often sends only `state: true` for those. The delay is **Detection auto-off** in the options (0 keeps the last report). A reconnect does not restore a stale detection from the camera's stored snapshot. Motion, line crossing and intrusion still follow the clear the camera sends. The generic sensors are named `Any person` and so on, next to the per-rule sensor.
 
 What is sent is limited to:
 

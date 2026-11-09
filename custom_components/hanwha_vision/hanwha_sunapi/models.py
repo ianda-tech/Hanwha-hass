@@ -151,6 +151,7 @@ class HanwhaEvent:
     sub_type: str | None = None
     occurred_at: datetime | None = None
     attributes: dict[str, Any] = field(default_factory=dict)
+    snapshot: bool = False
 
     @property
     def dedupe_key(self) -> tuple[Any, ...]:

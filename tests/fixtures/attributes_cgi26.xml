@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<attributes>
+  <cgis>
+    <cgi name="image.cgi">
+      <submenu name="camera">
+        <action name="set">
+          <parameter name="DayNightMode">
+            <dataType>
+              <enum>
+                <entry value="Auto"/>
+                <entry value="Color"/>
+                <entry value="BW"/>
+              </enum>
+            </dataType>
+          </parameter>
+          <parameter name="ExposureMode">
+            <dataType>
+              <enum>
+                <entry value="Auto"/>
+                <entry value="Manual"/>
+              </enum>
+            </dataType>
+          </parameter>
+          <parameter name="Brightness">
+            <dataType>
+              <int min="1" max="100"/>
+            </dataType>
+          </parameter>
+          <parameter name="Sharpness">
+            <dataType>
+              <int min="1" max="32"/>
+            </dataType>
+          </parameter>
+        </action>
+      </submenu>
+    </cgi>
+    <cgi name="media.cgi">
+      <submenu name="videoprofile">
+        <action name="update">
+          <parameter name="Resolution">
+            <dataType>
+              <enum>
+                <entry value="3840x2160"/>
+                <entry value="1920x1080"/>
+              </enum>
+            </dataType>
+          </parameter>
+          <parameter name="FrameRate">
+            <dataType>
+              <int min="1" max="30"/>
+            </dataType>
+          </parameter>
+          <parameter name="Bitrate">
+            <dataType>
+              <int min="256" max="20480"/>
+            </dataType>
+          </parameter>
+        </action>
+      </submenu>
+    </cgi>
+  </cgis>
+  <attribute name="OpenSDK" value="True"/>
+</attributes>

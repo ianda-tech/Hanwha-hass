@@ -134,6 +134,23 @@ ONE_SHOT_KINDS = frozenset(
     }
 )
 
+# Object detection, face detection and object counting often send only
+# state=true. The camera does not clear them, so the listener times them out.
+TRANSIENT_KINDS = frozenset(
+    {
+        "person",
+        "vehicle",
+        "face",
+        "license_plate",
+        "object_detection",
+        "vehicle_bicycle",
+        "vehicle_car",
+        "vehicle_motorcycle",
+        "vehicle_bus",
+        "vehicle_truck",
+    }
+)
+
 
 class EventDeduper:
     """Drop repeated states while keeping a new one-shot occurrence."""
@@ -149,7 +166,7 @@ class EventDeduper:
         self._last[event.dedupe_key] = signature
         if previous is None:
             return True
-        if event.kind in ONE_SHOT_KINDS:
+        if event.kind in ONE_SHOT_KINDS or event.kind in TRANSIENT_KINDS:
             return previous != signature
         return previous[0] != event.state
 
@@ -203,7 +220,15 @@ def events_from_schema_item(item: dict[str, Any]) -> list[HanwhaEvent]:
     state = _as_bool(data.get("State"))
     if state is None and "Status" in data:
         state = _as_bool(data.get("Status"))
-    if state is None and "Count" in data:
+    counting = _compact(str(source.get("AppEvent") or "")) == "objectcounting" or name.lower().endswith(
+        "objectcounting"
+    )
+    if counting and "Count" in data:
+        try:
+            state = float(data.get("Count")) > 0
+        except (TypeError, ValueError):
+            pass
+    elif state is None and "Count" in data:
         try:
             state = float(data.get("Count")) > 0
         except (TypeError, ValueError):

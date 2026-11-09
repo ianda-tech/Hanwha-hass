@@ -9,10 +9,14 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.storage import Store
 
-from .entity import HanwhaEntity
+from .const import DOMAIN
+from .entity import HanwhaEntity, _identifier
+from .names import RULE_LABELS, human_rule_name, parse_rule_unique_id
 from .runtime import HanwhaConfigEntry
 
 
@@ -26,16 +30,17 @@ class BinarySpec:
     enabled: bool = True
     diagnostic: bool = False
     parent_device: bool = False
+    icon: str | None = None
 
 
 SPECS: tuple[BinarySpec, ...] = (
     BinarySpec("motion", "motion", BinarySensorDeviceClass.MOTION),
     BinarySpec("tamper", "tamper", BinarySensorDeviceClass.TAMPER),
     BinarySpec("audio", "audio", BinarySensorDeviceClass.SOUND),
-    BinarySpec("person", "person", BinarySensorDeviceClass.OCCUPANCY),
-    BinarySpec("vehicle", "vehicle", BinarySensorDeviceClass.OCCUPANCY),
-    BinarySpec("face", "face", BinarySensorDeviceClass.OCCUPANCY),
-    BinarySpec("license_plate", "license_plate", BinarySensorDeviceClass.OCCUPANCY),
+    BinarySpec("person", "person", None, icon="mdi:account"),
+    BinarySpec("vehicle", "vehicle", None, icon="mdi:car"),
+    BinarySpec("face", "face", None, icon="mdi:face-recognition"),
+    BinarySpec("license_plate", "license_plate", None, icon="mdi:card-text"),
     BinarySpec("line_crossing", "line_crossing", BinarySensorDeviceClass.MOTION),
     BinarySpec("tailgating", "tailgating", BinarySensorDeviceClass.MOTION),
     BinarySpec("intrusion", "intrusion", BinarySensorDeviceClass.MOTION),
@@ -67,38 +72,32 @@ SPECS: tuple[BinarySpec, ...] = (
     BinarySpec(
         "vehicle_bicycle",
         "vehicle_bicycle",
-        BinarySensorDeviceClass.OCCUPANCY,
+        None,
         enabled=False,
+        icon="mdi:bicycle",
     ),
-    BinarySpec(
-        "vehicle_car", "vehicle_car", BinarySensorDeviceClass.OCCUPANCY, enabled=False
-    ),
+    BinarySpec("vehicle_car", "vehicle_car", None, enabled=False, icon="mdi:car"),
     BinarySpec(
         "vehicle_motorcycle",
         "vehicle_motorcycle",
-        BinarySensorDeviceClass.OCCUPANCY,
+        None,
         enabled=False,
+        icon="mdi:motorbike",
     ),
-    BinarySpec(
-        "vehicle_bus", "vehicle_bus", BinarySensorDeviceClass.OCCUPANCY, enabled=False
-    ),
-    BinarySpec(
-        "vehicle_truck",
-        "vehicle_truck",
-        BinarySensorDeviceClass.OCCUPANCY,
-        enabled=False,
-    ),
+    BinarySpec("vehicle_bus", "vehicle_bus", None, enabled=False, icon="mdi:bus"),
+    BinarySpec("vehicle_truck", "vehicle_truck", None, enabled=False, icon="mdi:truck"),
     BinarySpec(
         "slip_and_fall", "slip_and_fall", BinarySensorDeviceClass.SAFETY, enabled=False
     ),
-    BinarySpec("crowd", "crowd", BinarySensorDeviceClass.OCCUPANCY, enabled=False),
+    BinarySpec("crowd", "crowd", None, enabled=False, icon="mdi:account-group"),
     BinarySpec(
         "social_distancing",
         "social_distancing",
-        BinarySensorDeviceClass.OCCUPANCY,
+        None,
         enabled=False,
+        icon="mdi:account-multiple-outline",
     ),
-    BinarySpec("mask", "mask", BinarySensorDeviceClass.OCCUPANCY, enabled=False),
+    BinarySpec("mask", "mask", None, enabled=False, icon="mdi:face-mask"),
     BinarySpec(
         "sd_fail",
         "sd_fail",
@@ -127,6 +126,7 @@ async def async_setup_entry(
     snapshot = entry.runtime_data.coordinator.data
     channel_device = snapshot.device.is_nvr
     entities: list[HanwhaBinarySensor] = []
+    holders: dict[tuple, HanwhaRuleBinarySensor] = {}
     parent_done: set[str] = set()
     for channel in snapshot.channels:
         for spec in SPECS:
@@ -155,13 +155,15 @@ async def async_setup_entry(
             if rule.channel != channel:
                 continue
             entities.append(
-                HanwhaRuleBinarySensor(
+                _rule_sensor(
                     entry,
                     channel=channel,
                     channel_device=channel_device,
                     kind=rule.kind,
                     rule_id=rule.rule_id,
-                    name=rule.name,
+                    rule_name=rule.name,
+                    sub_type=None,
+                    holders=holders,
                 )
             )
     for index in snapshot.alarm_inputs:
@@ -186,9 +188,39 @@ async def async_setup_entry(
         )
     if snapshot.wiseai is not None:
         entities.append(HanwhaWiseAiBinarySensor(entry))
-    known_rules = {
-        (rule.channel, rule.kind, rule.rule_id) for rule in snapshot.rules
-    }
+    known_rules = set(holders)
+    remembered = await _load_rules(hass, entry, _identifier(snapshot, entry))
+    for record in remembered:
+        key = (record["channel"], record["kind"], record["rule_id"])
+        if key in known_rules or record["kind"] not in RULE_LABELS:
+            continue
+        if record["channel"] not in snapshot.channels:
+            continue
+        entities.append(
+            _rule_sensor(
+                entry,
+                channel=int(record["channel"]),
+                channel_device=channel_device,
+                kind=str(record["kind"]),
+                rule_id=str(record["rule_id"]),
+                rule_name=record.get("rule_name"),
+                sub_type=record.get("sub_type"),
+                holders=holders,
+            )
+        )
+        known_rules.add(key)
+    store = Store(hass, 1, f"{DOMAIN}.rules.{entry.entry_id}")
+
+    def _persist() -> None:
+        records = [
+            sensor.as_record()
+            for sensor in holders.values()
+        ]
+
+        async def _save() -> None:
+            await store.async_save({"rules": records})
+
+        hass.async_create_task(_save())
 
     def _discover(event) -> None:
         """Add a per-rule sensor the first time a WiseAI rule is seen."""
@@ -198,34 +230,95 @@ async def async_setup_entry(
             or not event.rule_id
             or not isinstance(rule_name, str)
             or not rule_name
-            or event.kind not in _RULE_LABELS
+            or event.kind not in RULE_LABELS
         ):
             return
         key = (event.channel, event.kind, str(event.rule_id))
+        name = human_rule_name(
+            event.kind, rule_name, sub_type=event.sub_type
+        )
+        existing = holders.get(key)
+        if existing is not None:
+            existing.note(rule_name=rule_name, sub_type=event.sub_type, name=name)
+            _persist()
+            return
         if key in known_rules:
             return
         known_rules.add(key)
-        async_add_entities(
-            [
-                HanwhaRuleBinarySensor(
-                    entry,
-                    channel=event.channel,
-                    channel_device=channel_device,
-                    kind=event.kind,
-                    rule_id=str(event.rule_id),
-                    name=f"{_RULE_LABELS[event.kind]} {rule_name}",
-                )
-            ]
+        sensor = _rule_sensor(
+            entry,
+            channel=event.channel,
+            channel_device=channel_device,
+            kind=event.kind,
+            rule_id=str(event.rule_id),
+            rule_name=rule_name,
+            sub_type=event.sub_type,
+            holders=holders,
         )
+        async_add_entities([sensor])
+        _persist()
 
     entry.runtime_data.listener.async_add_discovery(_discover)
     async_add_entities(entities)
+    if remembered:
+        _persist()
 
 
-def _device_class_for(kind: str) -> BinarySensorDeviceClass:
+def _rule_sensor(
+    entry: HanwhaConfigEntry,
+    *,
+    channel: int,
+    channel_device: bool,
+    kind: str,
+    rule_id: str,
+    rule_name: str | None,
+    sub_type: str | None,
+    holders: dict[tuple, HanwhaRuleBinarySensor],
+) -> HanwhaRuleBinarySensor:
+    sensor = HanwhaRuleBinarySensor(
+        entry,
+        channel=channel,
+        channel_device=channel_device,
+        kind=kind,
+        rule_id=rule_id,
+        name=human_rule_name(kind, rule_name, sub_type=sub_type),
+        sub_type=sub_type,
+        rule_name=rule_name,
+    )
+    holders[(channel, kind, rule_id)] = sensor
+    return sensor
+
+
+async def _load_rules(
+    hass: HomeAssistant, entry: HanwhaConfigEntry, identifier: str
+) -> list[dict]:
+    """Rules seen before, plus entity-registry leftovers from 0.2.0."""
+    store = Store(hass, 1, f"{DOMAIN}.rules.{entry.entry_id}")
+    stored = await store.async_load()
+    found: dict[tuple, dict] = {}
+    if isinstance(stored, dict):
+        for item in stored.get("rules") or []:
+            if not isinstance(item, dict):
+                continue
+            if item.get("channel") is None or not item.get("kind") or not item.get("rule_id"):
+                continue
+            found[(item["channel"], item["kind"], item["rule_id"])] = item
+    registry = er.async_get(hass)
+    for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if entity.domain != "binary_sensor" or not entity.unique_id:
+            continue
+        parsed = parse_rule_unique_id(entity.unique_id, identifier)
+        if parsed is None:
+            continue
+        key = (parsed["channel"], parsed["kind"], parsed["rule_id"])
+        found.setdefault(key, parsed)
+    return list(found.values())
+
+
+def _device_class_for(kind: str) -> BinarySensorDeviceClass | None:
     """Device class for a dynamically created rule sensor."""
-    if kind in {"person", "vehicle", "face", "license_plate"}:
-        return BinarySensorDeviceClass.OCCUPANCY
+    if kind in _ICONS:
+        return None
     if kind in {
         "audio",
         "audio_scream",
@@ -239,17 +332,19 @@ def _device_class_for(kind: str) -> BinarySensorDeviceClass:
     return BinarySensorDeviceClass.MOTION
 
 
-_RULE_LABELS = {
-    "line_crossing": "Line crossing",
-    "intrusion": "Intrusion",
-    "loitering": "Loitering",
-    "tailgating": "Tailgating",
-    "motion": "Motion",
-    "person": "Person",
-    "vehicle": "Vehicle",
-    "enter": "Enter",
-    "exit": "Exit",
-    "appear": "Appear",
+_ICONS = {
+    "person": "mdi:account",
+    "vehicle": "mdi:car",
+    "vehicle_car": "mdi:car",
+    "vehicle_truck": "mdi:truck",
+    "vehicle_bus": "mdi:bus",
+    "vehicle_bicycle": "mdi:bicycle",
+    "vehicle_motorcycle": "mdi:motorbike",
+    "face": "mdi:face-recognition",
+    "license_plate": "mdi:card-text",
+    "crowd": "mdi:account-group",
+    "mask": "mdi:face-mask",
+    "social_distancing": "mdi:account-multiple-outline",
 }
 
 
@@ -270,6 +365,8 @@ class HanwhaBinarySensor(HanwhaEntity, BinarySensorEntity):
         self._rule_id: str | None = None
         self._attr_translation_key = spec.key
         self._attr_device_class = spec.device_class
+        if spec.icon:
+            self._attr_icon = spec.icon
         self._attr_entity_registry_enabled_default = spec.enabled
         if spec.diagnostic:
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
@@ -320,16 +417,47 @@ class HanwhaRuleBinarySensor(HanwhaBinarySensor):
         kind: str,
         rule_id: str,
         name: str,
+        sub_type: str | None = None,
+        rule_name: str | None = None,
     ) -> None:
         """Create a sensor for one configured rule."""
-        spec = BinarySpec(kind, kind, _device_class_for(kind))
+        spec = BinarySpec(
+            kind, kind, _device_class_for(kind), icon=_ICONS.get(kind)
+        )
         super().__init__(
             entry, spec, channel=channel, channel_device=channel_device
         )
         self._rule_id = rule_id
+        self._sub_type = sub_type
+        self._rule_name = rule_name
         self._attr_translation_key = None
         self._attr_name = name
         self._attr_unique_id = f"{self._identifier}_ch{channel}_{kind}_{rule_id}"
+
+    def note(self, *, rule_name: str, sub_type: str | None, name: str) -> None:
+        """Keep the stored rule name in step with the latest event."""
+        self._rule_name = rule_name
+        if sub_type:
+            self._sub_type = sub_type
+        self.apply_name(name)
+
+    def apply_name(self, name: str) -> None:
+        """Refresh the visible name without touching the unique id."""
+        if self._attr_name == name:
+            return
+        self._attr_name = name
+        if self.hass is not None:
+            self.async_write_ha_state()
+
+    def as_record(self) -> dict[str, object]:
+        """Persist enough to recreate this sensor after a reload."""
+        return {
+            "channel": self._channel,
+            "kind": self._kind,
+            "rule_id": self._rule_id,
+            "rule_name": self._rule_name,
+            "sub_type": self._sub_type,
+        }
 
 
 class HanwhaAlarmBinarySensor(HanwhaEntity, BinarySensorEntity):

@@ -23,6 +23,8 @@ from .const import (
     CONF_USE_SSL,
     DEFAULT_PORT,
     DOMAIN,
+    DEFAULT_AI_AUTO_OFF,
+    OPT_AI_AUTO_OFF,
     OPT_ALLOW_CONFIG,
     OPT_DIAGNOSTICS,
     OPT_SUB_STREAM,
@@ -275,12 +277,16 @@ class HanwhaOptionsFlow(OptionsFlow):
                         vol.Required(OPT_SUB_STREAM): bool,
                         vol.Required(OPT_DIAGNOSTICS): bool,
                         vol.Required(OPT_ALLOW_CONFIG): bool,
+                        vol.Required(OPT_AI_AUTO_OFF): vol.All(
+                            vol.Coerce(int), vol.Range(min=0, max=300)
+                        ),
                     }
                 ),
                 {
                     OPT_SUB_STREAM: options.get(OPT_SUB_STREAM, True),
                     OPT_DIAGNOSTICS: options.get(OPT_DIAGNOSTICS, True),
                     OPT_ALLOW_CONFIG: options.get(OPT_ALLOW_CONFIG, False),
+                    OPT_AI_AUTO_OFF: options.get(OPT_AI_AUTO_OFF, DEFAULT_AI_AUTO_OFF),
                 },
             ),
         )

@@ -65,6 +65,12 @@ class PreparedControl:
 # Order is the preference when the same idea exists on more than one submenu.
 IMAGE_CANDIDATES: tuple[ControlCandidate, ...] = (
     ControlCandidate("day_night", "day_night", "camera", "DayNightMode"),
+    ControlCandidate("exposure_mode", "exposure_mode", "camera", "ExposureMode"),
+    ControlCandidate("agc_mode", "agc_mode", "camera", "AGCMode"),
+    ControlCandidate("agc_level", "agc_level", "camera", "AGCLevel"),
+    ControlCandidate("shutter", "shutter", "camera", "ShutterSpeed"),
+    ControlCandidate("shutter", "shutter", "camera", "Shutter"),
+    ControlCandidate("iris", "iris", "camera", "Iris"),
     ControlCandidate("compensation", "compensation", "camera", "CompensationMode"),
     ControlCandidate("wdr_mode", "wdr_mode", "camera", "WDRMode"),
     ControlCandidate("wdr_level", "wdr_level", "camera", "WDRLevel"),

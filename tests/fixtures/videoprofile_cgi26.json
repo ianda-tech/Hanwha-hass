@@ -1,0 +1,26 @@
+{
+  "VideoProfiles": [
+    {
+      "Channel": 0,
+      "Profile": 1,
+      "Name": "Main",
+      "EncodingType": "H265",
+      "Resolution": "3840x2160",
+      "FrameRate": 20,
+      "Bitrate": 8192,
+      "H265": {
+        "BitrateControlType": "VBR",
+        "GOVLength": 40
+      }
+    },
+    {
+      "Channel": 0,
+      "Profile": 2,
+      "Name": "Sub",
+      "EncodingType": "H264",
+      "Resolution": "640x360",
+      "FrameRate": 10,
+      "Bitrate": 512
+    }
+  ]
+}

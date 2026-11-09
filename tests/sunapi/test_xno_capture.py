@@ -107,6 +107,29 @@ def test_object_detection_person_class_turns_person_on() -> None:
     assert person.attributes["rule_name"] == "ObjectDetectionRule-0"
 
 
+def test_object_counting_ignores_a_stuck_true_when_count_is_zero() -> None:
+    """Count is the occupancy. A leftover State true with Count 0 is clear."""
+    body = json.dumps(
+        {
+            "EventStatus": [
+                {
+                    "EventName": "OpenSDK.WiseAI.ObjectCounting",
+                    "Source": {
+                        "Channel": 0,
+                        "AppEvent": "ObjectCounting",
+                        "RuleIndex": 2,
+                        "RuleName": "South",
+                    },
+                    "Data": {"State": True, "Count": 0, "ObjectType": "Person"},
+                }
+            ]
+        }
+    ).encode()
+    events = parse_event_document(body, "application/json")
+    person = next(event for event in events if event.kind == "person")
+    assert person.state is False
+
+
 def test_object_counting_with_people_present_turns_person_on() -> None:
     """A non-zero person count is occupancy, a zero count is clear."""
     body = json.dumps(

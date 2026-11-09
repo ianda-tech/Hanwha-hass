@@ -27,6 +27,15 @@ _IMAGE_CAMERA = frozenset(
         "DefogMode",
         "DefogLevel",
         "IRLEDMode",
+        "ExposureMode",
+        "AGCMode",
+        "AGCLevel",
+        "Shutter",
+        "ShutterSpeed",
+        "Iris",
+        "IrisMode",
+        "SSNRMode",
+        "SSNRLevel",
     }
 )
 _IMAGE_ENHANCEMENTS = frozenset(

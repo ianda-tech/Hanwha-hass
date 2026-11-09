@@ -9,6 +9,7 @@ from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.core import HomeAssistant
 
 from .const import CONF_MAC
+from .controls import prepare_controls
 from .runtime import HanwhaConfigEntry
 
 TO_REDACT = {
@@ -82,6 +83,15 @@ async def async_get_config_entry_diagnostics(
         "alarm_outputs": snapshot.alarm_outputs,
         "object_types": snapshot.object_types,
         "attribute_flags": snapshot.attribute_flags,
+        "collection": {
+            "profile_count": len(snapshot.profiles),
+            "capability_count": len(snapshot.capabilities),
+            "control_count": len(prepare_controls(snapshot)),
+            "view_keys": {
+                name: len(values) for name, values in sorted(snapshot.views.items())
+            },
+            "warnings": list(getattr(runtime.client, "collection_warnings", [])),
+        },
         "listener": {
             "connected": runtime.listener.connected,
             "last_error": runtime.listener.last_error,

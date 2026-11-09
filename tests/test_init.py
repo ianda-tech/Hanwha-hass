@@ -15,7 +15,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.hanwha_vision.const import DOMAIN, EVENT_HANWHA_VISION
+from custom_components.hanwha_vision.const import (
+    DOMAIN,
+    EVENT_HANWHA_VISION,
+    OPT_AI_AUTO_OFF,
+    OPT_ALLOW_CONFIG,
+)
 from custom_components.hanwha_vision.hanwha_sunapi.errors import (
     SunapiAccountLocked,
     SunapiConnectionError,
@@ -234,8 +239,127 @@ async def test_diagnostics_redact_secrets(hass: HomeAssistant, monkeypatch) -> N
     assert "E4:30:22:00:00:01" not in rendered
     assert payload["device"]["model"] == "XNO-A9084R"
     assert payload["device"]["serial_number"] == "**REDACTED**"
+    assert "profile_count" in payload["collection"]
+    assert "capability_count" in payload["collection"]
+    assert "control_count" in payload["collection"]
+    assert "view_keys" in payload["collection"]
     assert all("profile" in stream["path"] for stream in payload["streams"])
     assert "rtsp://" not in rendered
+
+
+async def test_person_icon_and_any_person_name(hass: HomeAssistant, monkeypatch) -> None:
+    """Person is not an occupancy house icon, and the aggregate says Any person."""
+    patch_sunapi(monkeypatch)
+    entry = _entry()
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    person = hass.states.get(_entity_id(hass, "binary_sensor", "SYNTHETIC0001_ch0_person"))
+    assert person.attributes.get("icon") == "mdi:account"
+    assert person.attributes.get("device_class") != "occupancy"
+    assert "Any person" in person.attributes["friendly_name"]
+
+
+async def test_rule_name_is_human_and_survives_reload(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    """FrontYard is titled, and the sensor comes back off instead of unavailable."""
+    from hanwha_sunapi.events import parse_event_document
+
+    from .sunapi.test_xno_capture import FIXTURE
+
+    patch_sunapi(monkeypatch)
+    entry = _entry()
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    parsed = [
+        event
+        for event in parse_event_document(FIXTURE.read_bytes(), "application/json")
+        if event.kind == "line_crossing"
+    ]
+    entry.runtime_data.listener.apply(parsed, trigger=True)
+    await hass.async_block_till_done()
+    unique = "SYNTHETIC0001_ch0_line_crossing_LineCrossing:4"
+    entity_id = _entity_id(hass, "binary_sensor", unique)
+    assert "Front Yard" in hass.states.get(entity_id).attributes["friendly_name"]
+    assert "FrontYard" not in hass.states.get(entity_id).attributes["friendly_name"]
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    restored = _entity_id(hass, "binary_sensor", unique)
+    assert restored == entity_id
+    assert hass.states.get(restored).state == STATE_OFF
+
+
+async def test_transient_detection_auto_off_and_ignores_snapshot(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    """A person pulse turns the aggregate off again, and a snapshot true does not stick."""
+    patch_sunapi(monkeypatch)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="SYNTHETIC0001",
+        title="Front gate",
+        data=_entry().data,
+        options={OPT_AI_AUTO_OFF: 0},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    person = HanwhaEvent(
+        event_name="OpenSDK.WiseAI.ObjectDetection",
+        kind="person",
+        channel=0,
+        state=True,
+        rule_id="ObjectDetection:1",
+        sub_type="ObjectDetection",
+        attributes={"rule_name": "ObjectDetectionRule-0"},
+    )
+    listener = entry.runtime_data.listener
+    listener.apply([person], trigger=False)
+    await hass.async_block_till_done()
+    entity = _entity_id(hass, "binary_sensor", "SYNTHETIC0001_ch0_person")
+    rule = _entity_id(
+        hass, "binary_sensor", "SYNTHETIC0001_ch0_person_ObjectDetection:1"
+    )
+    assert hass.states.get(entity).state == STATE_OFF
+    assert hass.states.get(rule).state == STATE_OFF
+    assert "object detection" in hass.states.get(rule).attributes["friendly_name"].lower()
+
+    listener.apply([person], trigger=True)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity).state == STATE_ON
+    assert hass.states.get(rule).state == STATE_ON
+    key = (0, "person", "ObjectDetection:1")
+    listener._off_generation[key] = 1
+    await listener._auto_off(key, 1, 0)
+    await hass.async_block_till_done()
+    assert hass.states.get(rule).state == STATE_OFF
+    assert hass.states.get(entity).state == STATE_OFF
+
+
+async def test_missing_controls_raise_a_repair(hass: HomeAssistant, monkeypatch) -> None:
+    """The option with an empty capability tree is reported, not silent."""
+    from homeassistant.helpers import issue_registry as ir
+
+    patch_sunapi(monkeypatch)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="SYNTHETIC0001",
+        title="Front gate",
+        data=_entry().data,
+        options={OPT_ALLOW_CONFIG: True},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    issue = ir.async_get(hass).async_get_issue(
+        DOMAIN, f"no_camera_controls_{entry.entry_id}"
+    )
+    assert issue is not None
 
 
 def test_connection_error_type_is_distinct() -> None:

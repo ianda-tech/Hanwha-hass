@@ -16,6 +16,8 @@ CONF_MAC: Final = "mac"
 OPT_SUB_STREAM: Final = "enable_sub_stream"
 OPT_DIAGNOSTICS: Final = "enable_diagnostic_sensors"
 OPT_ALLOW_CONFIG: Final = "allow_configuration_changes"
+OPT_AI_AUTO_OFF: Final = "ai_auto_off_seconds"
+DEFAULT_AI_AUTO_OFF: Final = 10
 
 DEFAULT_PORT: Final = 80
 UPDATE_INTERVAL: Final = timedelta(minutes=12)

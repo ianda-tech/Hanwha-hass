@@ -10,7 +10,7 @@ import asyncio
 import logging
 import ssl
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import aiohttp
@@ -47,6 +47,7 @@ from .parse import (
     attribute_flags_from_xml,
     device_info_from_flat,
     error_from_payload,
+    normalize_flat,
     object_types_from_flat,
     parse_body,
     policies_from_flat,
@@ -71,6 +72,9 @@ _CONFIG_VIEWS = (
 
 _DEFAULT_TIMEOUT = ClientTimeout(total=30, connect=15, sock_connect=15)
 _STREAM_TIMEOUT = ClientTimeout(total=None, connect=20, sock_connect=20, sock_read=None)
+_VIEW_ACCEPT = "application/json,text/plain,*/*"
+_TEXT_ACCEPT = "text/plain,*/*"
+_XML_ACCEPT = "application/xml,text/xml,text/plain,*/*"
 
 
 @dataclass
@@ -110,6 +114,7 @@ class SunapiClient:
         self._lock = asyncio.Lock()
         self._write_lock = asyncio.Lock()
         self._authenticated = False
+        self.collection_warnings: list[str] = []
 
     async def __aenter__(self) -> SunapiClient:
         await self.open()
@@ -232,14 +237,45 @@ class SunapiClient:
         return result.content
 
     async def get_attributes_xml(self) -> str:
-        """Read the capability tree. May require a higher access level."""
-        result = await self.request(
-            "attributes.cgi",
-            path_suffix="attributes",
-            accept="application/xml,text/xml",
-            permission_error_on_401=True,
+        """Read the capability tree. May require a higher access level.
+
+        CGI 2.6 serves this both as ``/attributes.cgi/attributes`` and as
+        ``/attributes.cgi``. The first document that contains a capability
+        tree is used.
+        """
+        attempts = (
+            ("attributes", _XML_ACCEPT),
+            (None, _XML_ACCEPT),
         )
-        return result.text or ""
+        best = ""
+        for suffix, accept in attempts:
+            label = "attributes.cgi" + (f"/{suffix}" if suffix else "")
+            try:
+                result = await self.request(
+                    "attributes.cgi",
+                    path_suffix=suffix,
+                    accept=accept,
+                    permission_error_on_401=True,
+                )
+            except (
+                SunapiPermissionError,
+                SunapiUnsupportedError,
+                SunapiResponseError,
+            ) as err:
+                self.collection_warnings.append(f"{label}: {err}")
+                continue
+            text = result.text or ""
+            if _attributes_usable(text):
+                return text
+            if len(text) > len(best):
+                best = text
+        if best:
+            self.collection_warnings.append(
+                f"attributes.cgi returned {len(best)} bytes with no setting ranges"
+            )
+        elif not any(item.startswith("attributes.cgi") for item in self.collection_warnings):
+            self.collection_warnings.append("attributes.cgi returned an empty body")
+        return best
 
     async def check_events(self, *, schema_based: bool = True) -> list[HanwhaEvent]:
         """Read one event-status snapshot."""
@@ -283,17 +319,23 @@ class SunapiClient:
                 for event in dedupe_safe(
                     parse_event_document(body, content_type), deduper
                 ):
-                    yield event
+                    yield _mark_snapshot(event)
                 return
+            first_part = True
             async for part_headers, body in iter_multipart(
                 response.content.iter_chunked(4096), boundary
             ):
                 if not body.strip():
                     continue
                 part_type = part_headers.get("content-type", content_type)
+                yielded = False
                 for event in parse_event_document(body, part_type):
-                    if deduper.allow(event):
-                        yield event
+                    if not deduper.allow(event):
+                        continue
+                    yielded = True
+                    yield _mark_snapshot(event) if first_part else event
+                if yielded:
+                    first_part = False
         finally:
             await response.release()
 
@@ -305,16 +347,23 @@ class SunapiClient:
         Authentication and lockout errors always propagate.
         """
         device = await self.get_device_info()
+        self.collection_warnings.clear()
         views: dict[str, dict[str, str]] = {}
-        profile_view = await self._optional(
-            self.request("media.cgi", submenu="videoprofile", action="view"),
-            default=None,
-        )
-        profiles = (
-            profiles_from_flat(profile_view.flat) if profile_view is not None else []
-        )
-        if profile_view is not None:
-            views["videoprofile"] = profile_view.flat
+        profile_flat = await self._view_flat("media.cgi", "videoprofile", warn=True)
+        profiles = profiles_from_flat(profile_flat)
+        if not profiles:
+            text_flat = await self._view_flat(
+                "media.cgi", "videoprofile", accept=_TEXT_ACCEPT, warn=True
+            )
+            if text_flat:
+                profile_flat = normalize_flat({**profile_flat, **text_flat})
+                profiles = profiles_from_flat(profile_flat)
+        if profile_flat:
+            views["videoprofile"] = profile_flat
+        if not profiles:
+            self.collection_warnings.append(
+                "videoprofile view listed no profiles; streams use profile 1 and 2"
+            )
         policies = await self._optional(self.get_profile_policy(), default=[])
         attributes_xml = await self._optional(self.get_attributes_xml(), default="")
         wiseai_raw = await self._optional(self._read_wiseai(), default=None)
@@ -345,17 +394,21 @@ class SunapiClient:
         alarm_inputs, alarm_outputs = alarm_raw or ([], [])
         flags = attribute_flags_from_xml(attributes_xml or "")
         for cgi, submenu in _CONFIG_VIEWS:
-            viewed = await self._optional(
-                self.request(
+            flat = await self._view_flat(cgi, submenu, warn=submenu == "camera")
+            if not any(key.lower().startswith("channel.") for key in flat):
+                retry = await self._view_flat(
                     cgi,
-                    submenu=submenu,
-                    action="view",
-                    permission_error_on_401=True,
-                ),
-                default=None,
-            )
-            if viewed is not None:
-                views[submenu] = viewed.flat
+                    submenu,
+                    params={"Channel": 0},
+                    accept=_TEXT_ACCEPT,
+                    warn=submenu == "camera",
+                )
+                if retry:
+                    flat = normalize_flat({**flat, **retry})
+            if flat:
+                views[submenu] = flat
+        if "camera" not in views:
+            self.collection_warnings.append("image.cgi camera view returned no settings")
         return DeviceSnapshot(
             device=device,
             profiles=profiles or [],
@@ -452,6 +505,33 @@ class SunapiClient:
             permission_error_on_401=True,
         )
         return object_types_from_flat(result.flat)
+
+    async def _view_flat(
+        self,
+        cgi: str,
+        submenu: str,
+        *,
+        params: dict[str, Any] | None = None,
+        accept: str = _VIEW_ACCEPT,
+        warn: bool = False,
+    ) -> dict[str, str]:
+        """Read one view and normalise JSON lists into Channel.N keys."""
+        result = await self._optional(
+            self.request(
+                cgi,
+                submenu=submenu,
+                action="view",
+                params=params,
+                accept=accept,
+                permission_error_on_401=True,
+            ),
+            default=None,
+        )
+        if result is None:
+            if warn:
+                self.collection_warnings.append(f"{cgi} {submenu} view failed")
+            return {}
+        return normalize_flat(result.flat)
 
     async def _optional(self, awaitable: Any, *, default: Any) -> Any:
         try:
@@ -659,6 +739,25 @@ class SunapiClient:
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
         return context
+
+
+def _mark_snapshot(event: HanwhaEvent) -> HanwhaEvent:
+    """The first monitordiff part is the camera's stored state, not a new pulse."""
+    if event.snapshot:
+        return event
+    return replace(event, snapshot=True)
+
+
+def _attributes_usable(text: str) -> bool:
+    stripped = text.lstrip()
+    if not stripped.startswith("<"):
+        return False
+    if parse_capabilities(text):
+        return True
+    if attribute_flags_from_xml(text):
+        return True
+    lowered = stripped.lower()
+    return "<submenu" in lowered or "<parameter" in lowered
 
 
 def dedupe_safe(events: list[HanwhaEvent], deduper: EventDeduper) -> list[HanwhaEvent]:

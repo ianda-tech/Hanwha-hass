@@ -71,44 +71,46 @@
         "data": {
           "enable_sub_stream": "Sub stream",
           "enable_diagnostic_sensors": "Diagnostic device sensors",
-          "allow_configuration_changes": "Allow configuration changes"
+          "allow_configuration_changes": "Allow configuration changes",
+          "ai_auto_off_seconds": "Detection auto-off"
         },
         "data_description": {
           "enable_sub_stream": "Expose the lower-resolution live profile as a second camera.",
           "enable_diagnostic_sensors": "Expose model, firmware, CGI version and Open SDK version.",
-          "allow_configuration_changes": "Show day/night, image, and stream profile controls. New installs leave this off. Changes are sent one at a time and read back."
+          "allow_configuration_changes": "Show day/night, image, and stream profile controls. New installs leave this off. Changes are sent one at a time and read back.",
+          "ai_auto_off_seconds": "Seconds a person, face, plate or vehicle detection stays on after the last report. Those events often never send a clear. 0 keeps the last report. Motion, lines and intrusion still follow the camera."
         }
       }
     }
   },
   "entity": {
     "binary_sensor": {
-      "motion": { "name": "Motion" },
+      "motion": { "name": "Any motion" },
       "tamper": { "name": "Tamper" },
       "audio": { "name": "Audio" },
-      "person": { "name": "Person" },
-      "vehicle": { "name": "Vehicle" },
-      "face": { "name": "Face" },
-      "license_plate": { "name": "Licence plate" },
-      "line_crossing": { "name": "Line crossing" },
-      "tailgating": { "name": "Tailgating" },
-      "intrusion": { "name": "Intrusion" },
-      "loitering": { "name": "Loitering" },
-      "enter": { "name": "Enter" },
-      "exit": { "name": "Exit" },
-      "appear": { "name": "Appear" },
-      "disappear": { "name": "Disappear" },
+      "person": { "name": "Any person" },
+      "vehicle": { "name": "Any vehicle" },
+      "face": { "name": "Any face" },
+      "license_plate": { "name": "Any licence plate" },
+      "line_crossing": { "name": "Any line crossing" },
+      "tailgating": { "name": "Any tailgating" },
+      "intrusion": { "name": "Any intrusion" },
+      "loitering": { "name": "Any loitering" },
+      "enter": { "name": "Any enter" },
+      "exit": { "name": "Any exit" },
+      "appear": { "name": "Any appear" },
+      "disappear": { "name": "Any disappear" },
       "defocus": { "name": "Defocus" },
       "fog": { "name": "Fog" },
       "audio_scream": { "name": "Scream" },
       "audio_gunshot": { "name": "Gunshot" },
       "audio_explosion": { "name": "Explosion" },
       "audio_glass_break": { "name": "Glass break" },
-      "vehicle_bicycle": { "name": "Bicycle" },
-      "vehicle_car": { "name": "Car" },
-      "vehicle_motorcycle": { "name": "Motorcycle" },
-      "vehicle_bus": { "name": "Bus" },
-      "vehicle_truck": { "name": "Truck" },
+      "vehicle_bicycle": { "name": "Any bicycle" },
+      "vehicle_car": { "name": "Any car" },
+      "vehicle_motorcycle": { "name": "Any motorcycle" },
+      "vehicle_bus": { "name": "Any bus" },
+      "vehicle_truck": { "name": "Any truck" },
       "slip_and_fall": { "name": "Slip and fall" },
       "crowd": { "name": "Crowd" },
       "social_distancing": { "name": "Social distancing" },
@@ -139,6 +141,9 @@
       "last_event": { "name": "Last event" }
     },
     "select": {
+      "exposure_mode": { "name": "Exposure mode" },
+      "agc_mode": { "name": "Gain" },
+      "iris": { "name": "Iris" },
       "day_night": {
         "name": "Day/night mode",
         "state": {
@@ -160,6 +165,8 @@
     },
     "number": {
       "wdr_level": { "name": "WDR level" },
+      "agc_level": { "name": "Gain level" },
+      "shutter": { "name": "Shutter" },
       "brightness": { "name": "Brightness" },
       "contrast": { "name": "Contrast" },
       "sharpness": { "name": "Sharpness" },
@@ -179,6 +186,12 @@
     },
     "event": {
       "analytics": { "name": "Analytics" }
+    }
+  },
+  "issues": {
+    "no_camera_controls": {
+      "title": "Camera controls were not created",
+      "description": "Allow configuration changes is on, but {model} did not return image or video-profile settings this integration can use. Diagnostics shows profile_count, capability_count and view_keys. The account may not be allowed to read attributes.cgi, or the response did not include ranges."
     }
   }
 }
