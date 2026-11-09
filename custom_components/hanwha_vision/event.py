@@ -17,6 +17,8 @@ EVENT_TYPES = [
     "license_plate",
     "line_crossing",
     "tailgating",
+    "social_distancing",
+    "mask",
     "intrusion",
     "enter",
     "exit",

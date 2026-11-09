@@ -93,20 +93,19 @@ _VIDEO = {
 
 _APP_EVENT = {
     "objectdetection": "object_detection",
+    "objectcounting": "object_detection",
     "ivaarea": "intrusion",
+    "intrusion": "intrusion",
     "linecrossing": "line_crossing",
     "linecrossingdetection": "line_crossing",
     "loiteringdetection": "loitering",
     "tailgatingdetection": "tailgating",
+    "motiondetectionarea": "motion",
+    "maskdetection": "mask",
+    "socialdistancing": "social_distancing",
+    "socialdistancingviolation": "social_distancing",
     "slipandfalldetection": "slip_and_fall",
     "crowdcountchanged": "crowd",
-}
-
-# XNO-A9084R datasheets list social distancing, not a separate tailgating
-# token. Treat it as tailgating until a capture shows the real name.
-_ASSUMED_TAILGATING = {
-    "socialdistancing",
-    "socialdistancingdetection",
 }
 
 _HINT_KEYS = (
@@ -204,6 +203,11 @@ def events_from_schema_item(item: dict[str, Any]) -> list[HanwhaEvent]:
     state = _as_bool(data.get("State"))
     if state is None and "Status" in data:
         state = _as_bool(data.get("Status"))
+    if state is None and "Count" in data:
+        try:
+            state = float(data.get("Count")) > 0
+        except (TypeError, ValueError):
+            state = None
     attributes, redacted = _public_attributes(source, data)
     if redacted:
         attributes = {**attributes, "sensitive_redacted": True}
@@ -211,6 +215,9 @@ def events_from_schema_item(item: dict[str, Any]) -> list[HanwhaEvent]:
     if rule_name:
         attributes = {**attributes, "rule_name": rule_name}
     rule_id = _schema_rule_id(source, data)
+    if name.lower().startswith("opensdk.") and rule_id:
+        app_event = str(source.get("AppEvent") or name.rsplit(".", 1)[-1])
+        rule_id = f"{app_event}:{rule_id}"
     kinds = _kinds_for_schema(name, source, data)
     if not kinds:
         kinds = [("unknown", name, None)]
@@ -359,6 +366,14 @@ def _kinds_for_schema(
         return _opensdk_kinds(source, data)
     if normalized == "opensdkappstatus":
         return [("wiseai_status", str(source.get("AppID") or "WiseAI"), None)]
+    if name.lower() == "opensdk" or name.lower().startswith("opensdk."):
+        # Real XNO-A9084R firmware sends EventName OpenSDK.<App>.<AppEvent>.
+        return _opensdk_kinds(source, data, name)
+    if _compact(name) in {"alarminput", "alarmoutput"}:
+        source_id = source.get("SourceID", data.get("SourceID"))
+        kind = "alarm_input" if "input" in name.lower() else "alarm_output"
+        rule = None if source_id in (None, "") else str(source_id)
+        return [(kind, None, rule)]
     if name.lower().startswith("objectdetection"):
         return _object_kinds(name, data)
     if name.lower().startswith("audioanalytics"):
@@ -384,15 +399,20 @@ def _kinds_for_schema(
 
 
 def _opensdk_kinds(
-    source: dict[str, Any], data: dict[str, Any]
+    source: dict[str, Any],
+    data: dict[str, Any],
+    event_name: str = "",
 ) -> list[tuple[str, str | None, str | None]]:
-    """Map a WiseAI or other OpenSDK part onto one or more sensor kinds.
+    """Map a WiseAI part onto sensor kinds.
 
-    ``AppEvent=LineCrossing`` and ``ClassTypes=Person`` are the shapes
-    published for WiseAI. Tailgating names are accepted but not yet
-    confirmed on an XNO-A9084R capture.
+    The XNO-A9084R sends ``EventName`` ``OpenSDK.WiseAI.<AppEvent>`` with
+    ``AppEvent`` repeated in the source. Matching uses that AppEvent and
+    ignores the app id, so another OpenSDK app with the same event name
+    still maps.
     """
     app_event = str(source.get("AppEvent") or data.get("AppEvent") or "")
+    if not app_event and "." in event_name:
+        app_event = event_name.rsplit(".", 1)[-1]
     primary = _classify_analytic(app_event)
     hints = _hint_kinds(source, data)
     object_kinds = _object_type_kinds(data)
@@ -413,12 +433,14 @@ def _opensdk_kinds(
         results.append(("unknown", app_event, None))
     else:
         results.append(("unknown", "OpenSDK", None))
-    for extra in ("tailgating", "loitering", "line_crossing", "person"):
+    for extra in ("tailgating", "loitering", "line_crossing", "enter", "exit", "appear"):
         if extra in hints and all(kind != extra for kind, _sub, _rule in results):
-            # A line or area event whose rule or action names the analytic.
-            if extra == "person" and primary not in {None, "object_detection"}:
-                continue
             results.append((extra, label or extra, None))
+    # Any WiseAI payload that names a person/vehicle/face/plate class
+    # drives that class sensor, not only ObjectDetection.
+    for kind in object_kinds:
+        if all(existing != kind for existing, _sub, _rule in results):
+            results.append((kind, label or kind, None))
     return results
 
 
@@ -445,13 +467,22 @@ def _object_type_kinds(data: dict[str, Any]) -> list[str]:
         if raw_types in (None, ""):
             continue
         if isinstance(raw_types, (list, tuple)):
-            parts.extend(str(item) for item in raw_types)
+            chunks = [str(item) for item in raw_types]
         else:
-            parts.extend(part.strip() for part in str(raw_types).split(","))
+            chunks = re.split(r"[\s,;]+", str(raw_types).strip())
+        for chunk in chunks:
+            if not chunk:
+                continue
+            parts.append(chunk)
+            if "." in chunk:
+                parts.extend(piece for piece in chunk.split(".") if piece)
     for part in parts:
         kind = _classify_analytic(part)
         if kind in {"person", "vehicle", "face", "license_plate"} and kind not in kinds:
             kinds.append(kind)
+        vehicle = _VEHICLE.get(_compact(part))
+        if vehicle and vehicle not in kinds:
+            kinds.append(vehicle)
     details = data.get("ObjectTypeDetails") or ""
     detail_text = details if isinstance(details, str) else ",".join(
         str(item) for item in details
@@ -528,16 +559,16 @@ def _schema_rule_id(source: dict[str, Any], data: dict[str, Any]) -> str | None:
 def _classify_analytic(token: str) -> str | None:
     """Map one analytic token onto a sensor kind.
 
-    Names containing ``tailgat`` are accepted even though that token is not
-    in the public XNO-A9084R analytics list. Social distancing is the closest
-    event that datasheet does list, and is treated as the same sensor until
-    a capture confirms the firmware's name.
+    ``TailgatingDetection`` is the XNO-A9084R WiseAI name. Social distancing
+    is a different event (``SocialDistancingViolation``) and is not folded in.
     """
     compact = _compact(token)
     if not compact:
         return None
-    if "tailgat" in compact or compact in _ASSUMED_TAILGATING:
+    if "tailgat" in compact:
         return "tailgating"
+    if compact == "motiondetectionarea":
+        return "motion"
     if compact in {"people", "pedestrian", "humans"}:
         return "person"
     if compact in _OBJECT:

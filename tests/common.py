@@ -78,6 +78,9 @@ class FakeSunapi:
     probe_error: Exception | None = None
     failures_remaining: int = 0
     created: list[FakeSunapi] = []
+    seed_views: dict | None = None
+    seed_capabilities: dict | None = None
+    writes: list = []
 
     def __init__(
         self,
@@ -117,7 +120,34 @@ class FakeSunapi:
 
     async def collect_snapshot(self) -> DeviceSnapshot:
         """Used by the coordinator."""
-        return load_snapshot()
+        snapshot = load_snapshot()
+        if type(self).seed_views:
+            snapshot.views = {
+                key: dict(value) for key, value in type(self).seed_views.items()
+            }
+        if type(self).seed_capabilities:
+            snapshot.capabilities = dict(type(self).seed_capabilities)
+        return snapshot
+
+    async def apply_setting(self, cgi, submenu, action, params):
+        """Record a configuration write and echo it as the readback."""
+        type(self).writes.append(
+            {"cgi": cgi, "submenu": submenu, "action": action, "params": dict(params)}
+        )
+        views = type(self).seed_views or {}
+        flat = dict(views.get(submenu, {}))
+        channel = params.get("Channel", 0)
+        profile = params.get("Profile")
+        for key, value in params.items():
+            if key in {"Channel", "Profile"}:
+                continue
+            if profile is None:
+                flat[f"Channel.{channel}.{key}"] = str(value)
+            else:
+                flat[f"Channel.{channel}.Profile.{profile}.{key}"] = str(value)
+        if type(self).seed_views is not None:
+            type(self).seed_views[submenu] = flat
+        return flat
 
     async def check_events(self):
         """Initial resync. Tests can force a few connection failures."""
@@ -156,6 +186,9 @@ def patch_sunapi(monkeypatch) -> type[FakeSunapi]:
     FakeSunapi.probe_error = None
     FakeSunapi.failures_remaining = 0
     FakeSunapi.created.clear()
+    FakeSunapi.seed_views = None
+    FakeSunapi.seed_capabilities = None
+    FakeSunapi.writes = []
     monkeypatch.setattr(
         "custom_components.hanwha_vision.SunapiClient", FakeSunapi
     )

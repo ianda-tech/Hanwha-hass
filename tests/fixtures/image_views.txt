@@ -1,0 +1,7 @@
+Channel.0.DayNightMode=Auto
+Channel.0.CompensationMode=WDR
+Channel.0.WDRLevel=3
+Channel.0.Brightness=50
+Channel.0.Contrast=45
+Channel.0.Sharpness=12
+Channel.0.Saturation=40

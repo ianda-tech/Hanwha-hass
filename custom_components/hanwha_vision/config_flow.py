@@ -23,6 +23,7 @@ from .const import (
     CONF_USE_SSL,
     DEFAULT_PORT,
     DOMAIN,
+    OPT_ALLOW_CONFIG,
     OPT_DIAGNOSTICS,
     OPT_SUB_STREAM,
 )
@@ -273,11 +274,13 @@ class HanwhaOptionsFlow(OptionsFlow):
                     {
                         vol.Required(OPT_SUB_STREAM): bool,
                         vol.Required(OPT_DIAGNOSTICS): bool,
+                        vol.Required(OPT_ALLOW_CONFIG): bool,
                     }
                 ),
                 {
                     OPT_SUB_STREAM: options.get(OPT_SUB_STREAM, True),
                     OPT_DIAGNOSTICS: options.get(OPT_DIAGNOSTICS, True),
+                    OPT_ALLOW_CONFIG: options.get(OPT_ALLOW_CONFIG, False),
                 },
             ),
         )

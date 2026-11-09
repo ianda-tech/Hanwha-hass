@@ -104,6 +104,34 @@ async def test_setup_creates_cameras_and_sensors(
     assert FakeSunapi.created[-1].closed
 
 
+async def test_wiseai_rule_sensor_is_created_when_first_seen(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    """A FrontYard line rule becomes its own binary sensor."""
+    from hanwha_sunapi.events import parse_event_document
+
+    from .sunapi.test_xno_capture import FIXTURE
+
+    patch_sunapi(monkeypatch)
+    entry = _entry()
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    parsed = [
+        event
+        for event in parse_event_document(FIXTURE.read_bytes(), "application/json")
+        if event.kind == "line_crossing" and event.attributes.get("rule_name") == "FrontYard"
+    ]
+    entry.runtime_data.listener.apply(parsed, trigger=True)
+    await hass.async_block_till_done()
+    from homeassistant.helpers import entity_registry as er
+
+    registry = er.async_get(hass)
+    assert registry.async_get_entity_id(
+        "binary_sensor", DOMAIN, "SYNTHETIC0001_ch0_line_crossing_LineCrossing:4"
+    )
+
+
 async def test_events_update_sensors_and_the_bus(
     hass: HomeAssistant, monkeypatch
 ) -> None:

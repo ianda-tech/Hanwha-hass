@@ -266,7 +266,7 @@ def test_wiseai_priority_events_and_tailgating_aliases() -> None:
     assert by_kind_rule[("tailgating", "5")].state is False
     assert ("tailgating", "6") in by_kind_rule
     assert ("line_crossing", "6") in by_kind_rule
-    assert by_kind_rule[("tailgating", "7")].sub_type == "SocialDistancing"
+    assert by_kind_rule[("social_distancing", "7")].sub_type == "SocialDistancing"
 
     unknown = [event for event in events if event.kind == "unknown"]
     assert len(unknown) == 1

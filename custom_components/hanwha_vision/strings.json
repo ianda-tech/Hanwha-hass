@@ -70,11 +70,13 @@
         "description": "Streams and diagnostic sensors. Event monitoring stays on.",
         "data": {
           "enable_sub_stream": "Sub stream",
-          "enable_diagnostic_sensors": "Diagnostic device sensors"
+          "enable_diagnostic_sensors": "Diagnostic device sensors",
+          "allow_configuration_changes": "Allow configuration changes"
         },
         "data_description": {
           "enable_sub_stream": "Expose the lower-resolution live profile as a second camera.",
-          "enable_diagnostic_sensors": "Expose model, firmware, CGI version and Open SDK version."
+          "enable_diagnostic_sensors": "Expose model, firmware, CGI version and Open SDK version.",
+          "allow_configuration_changes": "Show day/night, image, and stream profile controls. New installs leave this off. Changes are sent one at a time and read back."
         }
       }
     }
@@ -109,6 +111,8 @@
       "vehicle_truck": { "name": "Truck" },
       "slip_and_fall": { "name": "Slip and fall" },
       "crowd": { "name": "Crowd" },
+      "social_distancing": { "name": "Social distancing" },
+      "mask": { "name": "Mask" },
       "sd_fail": { "name": "SD card failure" },
       "sd_full": { "name": "SD card full" },
       "alarm_input": { "name": "Alarm input {number}" },
@@ -133,6 +137,45 @@
         }
       },
       "last_event": { "name": "Last event" }
+    },
+    "select": {
+      "day_night": {
+        "name": "Day/night mode",
+        "state": {
+          "Auto": "Auto",
+          "Color": "Colour",
+          "BW": "Black and white"
+        }
+      },
+      "compensation": { "name": "Backlight compensation" },
+      "wdr_mode": { "name": "WDR" },
+      "ir_mode": { "name": "IR illuminator" },
+      "defog_mode": { "name": "Defog" },
+      "dnr_mode": { "name": "Noise reduction" },
+      "profile_codec": { "name": "{role} codec" },
+      "profile_resolution": { "name": "{role} resolution" },
+      "profile_bitrate_control": { "name": "{role} bitrate control" },
+      "profile_wisestream": { "name": "{role} WiseStream" },
+      "wisestream": { "name": "WiseStream" }
+    },
+    "number": {
+      "wdr_level": { "name": "WDR level" },
+      "brightness": { "name": "Brightness" },
+      "contrast": { "name": "Contrast" },
+      "sharpness": { "name": "Sharpness" },
+      "saturation": { "name": "Saturation" },
+      "defog_level": { "name": "Defog level" },
+      "dnr_level": { "name": "Noise reduction level" },
+      "profile_frame_rate": { "name": "{role} frame rate" },
+      "profile_bitrate": { "name": "{role} bitrate" },
+      "profile_gop": { "name": "{role} GOP length" }
+    },
+    "switch": {
+      "flip": { "name": "Flip horizontally" },
+      "mirror": { "name": "Mirror vertically" },
+      "wdr_mode": { "name": "WDR" },
+      "defog_mode": { "name": "Defog" },
+      "ir_mode": { "name": "IR illuminator" }
     },
     "event": {
       "analytics": { "name": "Analytics" }

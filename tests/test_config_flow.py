@@ -176,7 +176,11 @@ async def test_options_flow(hass: HomeAssistant, monkeypatch) -> None:
     result = await hass.config_entries.options.async_init(entry.entry_id)
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        {OPT_SUB_STREAM: False, OPT_DIAGNOSTICS: False},
+        {
+            OPT_SUB_STREAM: False,
+            OPT_DIAGNOSTICS: False,
+            "allow_configuration_changes": False,
+        },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()

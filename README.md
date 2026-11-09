@@ -27,16 +27,20 @@ While the event stream is down, event binary sensors go `unavailable` rather tha
 
 ### Event names
 
-Person, line crossing, and loitering are mapped from both native SUNAPI names and WiseAI `OpenSDK` events:
+On the XNO-A9084R the WiseAI name is `OpenSDK.<App>.<AppEvent>` (seen as `OpenSDK.WiseAI.LineCrossing` and the same `AppEvent` in the source). The app id is ignored. A 9 November 2026 walk is in `tests/fixtures/xno_a9084r_walk.json`.
 
-| Sensor | Confirmed names | Assumed until a capture |
+| Sensor | Confirmed on this camera | Also accepted |
 | --- | --- | --- |
-| Person | `ObjectDetection` with `ObjectTypes` or WiseAI `ClassTypes` of `Person`; `ObjectDetection.Person`; `Human` | `People`, `Pedestrian` |
-| Line crossing | `VideoAnalytics.Passing`; WiseAI `AppEvent=LineCrossing` with `RuleIndex` and `RuleName` (for example `LineCross`) | `LineCross`, `VirtualLine` |
-| Loitering | `VideoAnalytics.Loitering`; virtual-area mode `Loitering` | WiseAI `AppEvent=Loitering` or `LoiteringDetection`; an `IvaArea` event whose action or mode is loitering |
-| Tailgating | — | Any event or rule whose name contains `tailgat` (`Tailgating`, `TailgatingDetection`, a line rule named for tailgating). The XNO-A9084R datasheet does not list tailgating; it lists social distancing, so `SocialDistancing` is also mapped onto this sensor until a `monitordiff` capture shows the firmware's real token. |
+| Person | `ObjectType=Person` on `OpenSDK.WiseAI.ObjectCounting` (rule `South`). A count of zero stays off. `ClassTypes` or `ObjectType` of `Person` with state on, or a count above zero, turns the person sensor on. This walk's `ObjectDetection` was `ClassTypes` `Vehicle Vehicle.Car`, so person did not trip | `Human`, `People`, `Pedestrian` |
+| Line crossing | `OpenSDK.WiseAI.LineCrossing`, rule `FrontYard`, `RuleIndex` 4, `Action` `Right` while active | `VideoAnalytics.Passing` |
+| Intrusion | `OpenSDK.WiseAI.IvaArea` with `Action=Intrusion`, rule `name1`. An empty `Action` is the clear | `Enter`, `Exit`, and `Appear` follow `Action` |
+| Loitering | not seen in this walk | `IvaArea` or `Loitering` whose `Action` is `Loitering`; `VideoAnalytics.Loitering` |
+| Tailgating | `OpenSDK.WiseAI.TailgatingDetection`, rule `name1` | any name containing `tailgat` |
+| Motion | plain `MotionDetection`, and `OpenSDK.WiseAI.MotionDetectionArea` rule `Motion` | |
+| Social distancing | `OpenSDK.WiseAI.SocialDistancingViolation`. It is not tailgating. The sensor is disabled until enabled | |
+| Mask | `OpenSDK.WiseAI.MaskDetection`. The sensor is disabled until enabled | |
 
-Anything that still does not match is published on `hanwha_vision_event` with its original name. Run `scripts/capture.py` while someone triggers the rule if the sensor stays off.
+The first time a rule is seen, an extra binary sensor is added, named like `Line crossing FrontYard`, using `RuleName` and `RuleIndex`. The aggregate sensor stays as well. WiseAI rule ids are stored as `AppEvent:RuleIndex` (for example `LineCrossing:4`) so a WiseAI motion area does not share state with native `MotionDetection` ROI 1. Names that still do not match are published on `hanwha_vision_event`.
 
 The integration can sit next to UniFi Protect and Home Assistant's ONVIF integration. It does not replace either of them.
 
@@ -85,6 +89,22 @@ python scripts/capture.py --host 192.168.42.189 --port 80 --duration 180
 
 The script exits with code 2 on HTTP 490 and does not try again. It never sends `set`, `control`, `update`, `add`, or `remove`.
 
+## Configuration changes
+
+Version 0.2.0 can change image and stream settings when **Allow configuration changes** is on. New installs leave it off. Turn it on under the integration options. The controls appear on the camera device in the configuration category.
+
+What is sent is limited to:
+
+- `image.cgi` `action=set` for day/night, backlight compensation (including WDR), WDR level, brightness, contrast, sharpness, saturation, IR mode, defog, noise reduction, and flip/mirror.
+- `media.cgi` `videoprofile` `action=update` for the main and sub profiles: codec, resolution, frame rate, bitrate, bitrate control, GOP length (SUNAPI's `GOVLength`), and WiseStream when that field is on the profile.
+- `media.cgi` `wisestream` `action=set` when WiseStream is a channel setting instead of a profile field.
+
+A control is created only when the camera's current view has the value and `attributes.cgi` lists the choices or the minimum and maximum. Sliders wait until the drag settles. Changes are sent one at a time. Each change is read back; if the camera does not keep it, Home Assistant reports an error and the entity stays on the previous value. Profile changes refresh the RTSP URIs afterwards.
+
+Accounts, passwords, network, certificates, firmware, and reboot are still refused.
+
+Which of these the XNO-A9084R actually exposes, and the exact WiseStream token, still has to be confirmed from `attributes.cgi` on that camera. The names above are the SUNAPI fields. The legal values are not guessed.
+
 ## Development
 
 ```bash
@@ -96,7 +116,7 @@ GitHub Actions runs pytest, [hassfest](https://developers.home-assistant.io/blog
 
 ## Not in this version
 
-- No PTZ, no relay or alarm-output control, no day/night or WDR changes.
+- No PTZ and no relay or alarm-output control. Day/night, WDR, and stream profile changes are available only when configuration changes are enabled, and only for values the camera's attributes list.
 - No IP Installer discovery and no ONVIF metadata (object boxes).
 - NVR channel devices are represented when `DeviceType` says the unit is an NVR, but that path is not yet backed by a real recorder capture.
 - Plate text and face images are stripped from events, the bus payload, and diagnostics. They are not stored.

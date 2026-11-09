@@ -93,6 +93,13 @@ SPECS: tuple[BinarySpec, ...] = (
     ),
     BinarySpec("crowd", "crowd", BinarySensorDeviceClass.OCCUPANCY, enabled=False),
     BinarySpec(
+        "social_distancing",
+        "social_distancing",
+        BinarySensorDeviceClass.OCCUPANCY,
+        enabled=False,
+    ),
+    BinarySpec("mask", "mask", BinarySensorDeviceClass.OCCUPANCY, enabled=False),
+    BinarySpec(
         "sd_fail",
         "sd_fail",
         BinarySensorDeviceClass.PROBLEM,
@@ -179,7 +186,71 @@ async def async_setup_entry(
         )
     if snapshot.wiseai is not None:
         entities.append(HanwhaWiseAiBinarySensor(entry))
+    known_rules = {
+        (rule.channel, rule.kind, rule.rule_id) for rule in snapshot.rules
+    }
+
+    def _discover(event) -> None:
+        """Add a per-rule sensor the first time a WiseAI rule is seen."""
+        rule_name = event.attributes.get("rule_name")
+        if (
+            event.channel is None
+            or not event.rule_id
+            or not isinstance(rule_name, str)
+            or not rule_name
+            or event.kind not in _RULE_LABELS
+        ):
+            return
+        key = (event.channel, event.kind, str(event.rule_id))
+        if key in known_rules:
+            return
+        known_rules.add(key)
+        async_add_entities(
+            [
+                HanwhaRuleBinarySensor(
+                    entry,
+                    channel=event.channel,
+                    channel_device=channel_device,
+                    kind=event.kind,
+                    rule_id=str(event.rule_id),
+                    name=f"{_RULE_LABELS[event.kind]} {rule_name}",
+                )
+            ]
+        )
+
+    entry.runtime_data.listener.async_add_discovery(_discover)
     async_add_entities(entities)
+
+
+def _device_class_for(kind: str) -> BinarySensorDeviceClass:
+    """Device class for a dynamically created rule sensor."""
+    if kind in {"person", "vehicle", "face", "license_plate"}:
+        return BinarySensorDeviceClass.OCCUPANCY
+    if kind in {
+        "audio",
+        "audio_scream",
+        "audio_gunshot",
+        "audio_explosion",
+        "audio_glass_break",
+    }:
+        return BinarySensorDeviceClass.SOUND
+    if kind == "tamper":
+        return BinarySensorDeviceClass.TAMPER
+    return BinarySensorDeviceClass.MOTION
+
+
+_RULE_LABELS = {
+    "line_crossing": "Line crossing",
+    "intrusion": "Intrusion",
+    "loitering": "Loitering",
+    "tailgating": "Tailgating",
+    "motion": "Motion",
+    "person": "Person",
+    "vehicle": "Vehicle",
+    "enter": "Enter",
+    "exit": "Exit",
+    "appear": "Appear",
+}
 
 
 class HanwhaBinarySensor(HanwhaEntity, BinarySensorEntity):
@@ -251,7 +322,7 @@ class HanwhaRuleBinarySensor(HanwhaBinarySensor):
         name: str,
     ) -> None:
         """Create a sensor for one configured rule."""
-        spec = BinarySpec(kind, kind, BinarySensorDeviceClass.MOTION)
+        spec = BinarySpec(kind, kind, _device_class_for(kind))
         super().__init__(
             entry, spec, channel=channel, channel_device=channel_device
         )

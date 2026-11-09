@@ -15,6 +15,7 @@ CONF_MAC: Final = "mac"
 
 OPT_SUB_STREAM: Final = "enable_sub_stream"
 OPT_DIAGNOSTICS: Final = "enable_diagnostic_sensors"
+OPT_ALLOW_CONFIG: Final = "allow_configuration_changes"
 
 DEFAULT_PORT: Final = 80
 UPDATE_INTERVAL: Final = timedelta(minutes=12)
@@ -25,5 +26,8 @@ PLATFORMS: Final = [
     Platform.BINARY_SENSOR,
     Platform.CAMERA,
     Platform.EVENT,
+    Platform.NUMBER,
+    Platform.SELECT,
     Platform.SENSOR,
+    Platform.SWITCH,
 ]

@@ -24,7 +24,6 @@ from .errors import (
     SunapiConnectionError,
     SunapiError,
     SunapiPermissionError,
-    SunapiReadOnlyError,
     SunapiResponseError,
     SunapiUnsupportedError,
 )
@@ -34,6 +33,7 @@ from .events import (
     iter_multipart,
     parse_event_document,
 )
+from .capabilities import parse_capabilities
 from .models import (
     DeviceInfo,
     DeviceSnapshot,
@@ -41,6 +41,7 @@ from .models import (
     StreamEndpoint,
     select_main_and_sub,
 )
+from .writes import ensure_allowed
 from .parse import (
     alarms_from_flat,
     attribute_flags_from_xml,
@@ -58,6 +59,15 @@ from .parse import (
 _LOGGER = logging.getLogger(__name__)
 
 READ_ACTIONS = frozenset({"view", "check", "monitor", "monitordiff"})
+
+_CONFIG_VIEWS = (
+    ("image.cgi", "camera"),
+    ("image.cgi", "imageenhancements"),
+    ("image.cgi", "irled"),
+    ("image.cgi", "defog"),
+    ("image.cgi", "flip"),
+    ("media.cgi", "wisestream"),
+)
 
 _DEFAULT_TIMEOUT = ClientTimeout(total=30, connect=15, sock_connect=15)
 _STREAM_TIMEOUT = ClientTimeout(total=None, connect=20, sock_connect=20, sock_read=None)
@@ -98,6 +108,7 @@ class SunapiClient:
         self._gate = AuthGate()
         self._session: ClientSession | None = None
         self._lock = asyncio.Lock()
+        self._write_lock = asyncio.Lock()
         self._authenticated = False
 
     async def __aenter__(self) -> SunapiClient:
@@ -148,7 +159,7 @@ class SunapiClient:
         timeout: ClientTimeout | None = None,
     ) -> SunapiResponse:
         """Perform one read-only GET and return the parsed body."""
-        self._ensure_read_only(action)
+        ensure_allowed(cgi, submenu, action, params)
         query = self._query(submenu, action, params)
         url = self._url(cgi, path_suffix).with_query(query)
         status, headers, content = await self._exchange(
@@ -254,7 +265,7 @@ class SunapiClient:
         if schema_based:
             params["SchemaBased"] = "True"
         url = self._url("eventstatus.cgi").with_query(params)
-        self._ensure_read_only("monitordiff")
+        ensure_allowed("eventstatus.cgi", "eventstatus", "monitordiff", None)
         response = await self._open_stream(url)
         status = response.status
         content_type = response.headers.get("Content-Type", "")
@@ -294,7 +305,16 @@ class SunapiClient:
         Authentication and lockout errors always propagate.
         """
         device = await self.get_device_info()
-        profiles = await self._optional(self.get_video_profiles(), default=[])
+        views: dict[str, dict[str, str]] = {}
+        profile_view = await self._optional(
+            self.request("media.cgi", submenu="videoprofile", action="view"),
+            default=None,
+        )
+        profiles = (
+            profiles_from_flat(profile_view.flat) if profile_view is not None else []
+        )
+        if profile_view is not None:
+            views["videoprofile"] = profile_view.flat
         policies = await self._optional(self.get_profile_policy(), default=[])
         attributes_xml = await self._optional(self.get_attributes_xml(), default="")
         wiseai_raw = await self._optional(self._read_wiseai(), default=None)
@@ -324,6 +344,18 @@ class SunapiClient:
             )
         alarm_inputs, alarm_outputs = alarm_raw or ([], [])
         flags = attribute_flags_from_xml(attributes_xml or "")
+        for cgi, submenu in _CONFIG_VIEWS:
+            viewed = await self._optional(
+                self.request(
+                    cgi,
+                    submenu=submenu,
+                    action="view",
+                    permission_error_on_401=True,
+                ),
+                default=None,
+            )
+            if viewed is not None:
+                views[submenu] = viewed.flat
         return DeviceSnapshot(
             device=device,
             profiles=profiles or [],
@@ -335,7 +367,40 @@ class SunapiClient:
             alarm_inputs=alarm_inputs,
             alarm_outputs=alarm_outputs,
             object_types=object_types or [],
+            views=views,
+            capabilities=parse_capabilities(attributes_xml or ""),
         )
+
+    async def apply_setting(
+        self,
+        cgi: str,
+        submenu: str,
+        action: str,
+        params: dict[str, Any],
+    ) -> dict[str, str]:
+        """Change one allowed setting, then read that submenu back.
+
+        The write lock keeps configuration changes one at a time, including
+        the readback. Any other action or parameter is refused before the
+        camera is contacted.
+        """
+        ensure_allowed(cgi, submenu, action, params)
+        view_params = {
+            key: value
+            for key, value in params.items()
+            if key in {"Channel", "Profile"}
+        }
+        async with self._write_lock:
+            await self.request(
+                cgi, submenu=submenu, action=action, params=params
+            )
+            viewed = await self.request(
+                cgi,
+                submenu=submenu,
+                action="view",
+                params=view_params or None,
+            )
+        return viewed.flat
 
     async def _read_wiseai(self) -> dict[str, str] | None:
         result = await self.request(
@@ -559,14 +624,6 @@ class SunapiClient:
         ):
             return SunapiUnsupportedError(message)
         return SunapiResponseError(message)
-
-    def _ensure_read_only(self, action: str | None) -> None:
-        if action is None:
-            return
-        if action not in READ_ACTIONS:
-            raise SunapiReadOnlyError(
-                f"Refusing SUNAPI action {action!r}. This client is read-only."
-            )
 
     def _query(
         self,

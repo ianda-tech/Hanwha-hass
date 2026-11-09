@@ -51,6 +51,7 @@ class HanwhaEventListener:
         self._events: dict[tuple[Any, ...], HanwhaEvent] = {}
         self._listeners: list[Callable[[], None]] = []
         self._event_callbacks: list[Callable[[HanwhaEvent], None]] = []
+        self._discovery: list[Callable[[HanwhaEvent], None]] = []
         self._unknown: deque[str] = deque(maxlen=50)
         self._stop = asyncio.Event()
         self._task: asyncio.Task | None = None
@@ -121,6 +122,18 @@ class HanwhaEventListener:
 
         return _remove
 
+    def async_add_discovery(
+        self, update: Callable[[HanwhaEvent], None]
+    ) -> Callable[[], None]:
+        """Subscribe to every event so platforms can add rule entities."""
+        self._discovery.append(update)
+
+        def _remove() -> None:
+            if update in self._discovery:
+                self._discovery.remove(update)
+
+        return _remove
+
     def async_start(self) -> None:
         """Start the stream in a background task owned by the config entry."""
         self._task = self.entry.async_create_background_task(
@@ -144,6 +157,8 @@ class HanwhaEventListener:
         """Store events, optionally fire bus and event-entity callbacks."""
         for event in events:
             self._remember(event)
+            for callback in list(self._discovery):
+                callback(event)
             if trigger:
                 self._publish(event)
                 if event.state is True:
