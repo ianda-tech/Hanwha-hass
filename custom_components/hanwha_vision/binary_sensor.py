@@ -16,6 +16,7 @@ from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
 from .entity import HanwhaEntity, _identifier
+from .hanwha_sunapi.events import ONE_SHOT_KINDS, TRANSIENT_KINDS
 from .names import RULE_LABELS, human_rule_name, parse_rule_unique_id
 from .runtime import HanwhaConfigEntry
 
@@ -502,26 +503,31 @@ class HanwhaAlarmBinarySensor(HanwhaEntity, BinarySensorEntity):
         )
 
 
+# Detections the WiseAI sensor summarises. App-running status is not included:
+# the camera reports that as Active the whole time the app is loaded.
+_AI_AGGREGATE_KINDS = TRANSIENT_KINDS | ONE_SHOT_KINDS | frozenset(
+    {"mask", "social_distancing"}
+)
+
+
 class HanwhaWiseAiBinarySensor(HanwhaEntity, BinarySensorEntity):
-    """Whether the WiseAI Open Platform app is running."""
+    """On while any WiseAI detection sensor is on."""
 
     _attr_translation_key = "wiseai"
     _attr_device_class = BinarySensorDeviceClass.RUNNING
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(self, entry: HanwhaConfigEntry) -> None:
-        """Create the WiseAI status sensor on the parent device."""
+        """Create the WiseAI aggregate on the parent device."""
         super().__init__(entry, channel=None, channel_device=False)
         self._attr_unique_id = f"{self._identifier}_wiseai"
 
     @property
     def is_on(self) -> bool:
-        """Prefer a live app-status event, otherwise the last polled status."""
-        live = self._listener.kind_state("wiseai_status")
-        if live is not None:
-            return live
-        status = (self._coordinator.data.wiseai or {}).get("status", "")
-        return status.lower() in {"running", "active"}
+        """True when any child detection is on, including after auto-off."""
+        return any(
+            self._listener.is_on(None, kind) for kind in _AI_AGGREGATE_KINDS
+        )
 
     async def async_added_to_hass(self) -> None:
         """Refresh when either the poll or the event stream changes."""

@@ -81,7 +81,7 @@ async def test_setup_creates_cameras_and_sensors(
     assert hass.states.get(motion).state == STATE_OFF
     assert hass.states.get(person).state == STATE_OFF
     assert hass.states.get(plate) is not None
-    assert hass.states.get(wiseai).state == STATE_ON
+    assert hass.states.get(wiseai).state == STATE_OFF
     assert hass.states.get(firmware).state == "2.22.00"
     assert hass.states.get(stream).state == "connected"
     assert hass.states.get(analytics).state in {STATE_UNAVAILABLE, "unknown", None} or (
@@ -342,6 +342,65 @@ async def test_transient_detection_auto_off_and_ignores_snapshot(
     await hass.async_block_till_done()
     assert hass.states.get(rule).state == STATE_OFF
     assert hass.states.get(entity).state == STATE_OFF
+
+
+async def test_wiseai_aggregate_follows_child_auto_off(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    """WiseAI is on only while a child detection is on, and clears with auto-off."""
+    patch_sunapi(monkeypatch)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="SYNTHETIC0001",
+        title="Front gate",
+        data=_entry().data,
+        options={OPT_AI_AUTO_OFF: 0},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    wiseai = _entity_id(hass, "binary_sensor", "SYNTHETIC0001_wiseai")
+    person = _entity_id(hass, "binary_sensor", "SYNTHETIC0001_ch0_person")
+    assert hass.states.get(wiseai).state == STATE_OFF
+
+    listener = entry.runtime_data.listener
+    listener.apply(
+        [
+            HanwhaEvent(
+                event_name="OpenSDKAppStatus",
+                kind="wiseai_status",
+                channel=None,
+                state=True,
+                sub_type="WiseAI",
+            )
+        ],
+        trigger=True,
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(wiseai).state == STATE_OFF
+
+    listener.apply(
+        [
+            HanwhaEvent(
+                event_name="OpenSDK.WiseAI.ObjectDetection",
+                kind="person",
+                channel=0,
+                state=True,
+                rule_id="ObjectDetection:1",
+            )
+        ],
+        trigger=True,
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(person).state == STATE_ON
+    assert hass.states.get(wiseai).state == STATE_ON
+
+    key = (0, "person", "ObjectDetection:1")
+    listener._off_generation[key] = 1
+    await listener._auto_off(key, 1, 0)
+    await hass.async_block_till_done()
+    assert hass.states.get(person).state == STATE_OFF
+    assert hass.states.get(wiseai).state == STATE_OFF
 
 
 async def test_missing_controls_raise_a_repair(hass: HomeAssistant, monkeypatch) -> None:

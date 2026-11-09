@@ -126,3 +126,59 @@ async def test_rejected_write_keeps_the_previous_state(
             blocking=True,
         )
     assert hass.states.get("select.front_gate_day_night_mode").state in {"Auto", "auto"}
+
+
+def test_every_control_key_has_a_name_on_each_platform() -> None:
+    """A select, number, or switch never loses its name if the camera's type differs."""
+    import json
+
+    from custom_components.hanwha_vision.controls import IMAGE_CANDIDATES, PROFILE_FIELDS
+
+    strings = json.loads(
+        Path("custom_components/hanwha_vision/strings.json").read_text()
+    )
+    english = json.loads(
+        Path("custom_components/hanwha_vision/translations/en.json").read_text()
+    )
+    assert strings == english
+    keys = {candidate.translation_key for candidate in IMAGE_CANDIDATES}
+    keys.update(f"profile_{control_id}" for control_id, _parameter, _codec in PROFILE_FIELDS)
+    keys.add("wisestream")
+    for platform in ("select", "number", "switch"):
+        block = strings["entity"][platform]
+        missing = [key for key in keys if not block.get(key, {}).get("name")]
+        assert not missing, platform
+    assert strings["entity"]["select"]["wdr_level"]["name"] == "WDR level"
+
+
+async def test_wdr_level_select_keeps_its_name(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    """An enumerated WDR level is still named, and the unique id is unchanged."""
+    from homeassistant.helpers import entity_registry as er
+
+    from custom_components.hanwha_vision.hanwha_sunapi.capabilities import (
+        ParameterCapability,
+    )
+
+    fake = patch_sunapi(monkeypatch)
+    _seed(fake)
+    fake.seed_capabilities["camera:WDRLevel"] = ParameterCapability(
+        submenu="camera",
+        name="WDRLevel",
+        options=("Low", "Medium", "High"),
+    )
+    fake.seed_views["camera"]["Channel.0.WDRLevel"] = "Medium"
+    entry = _entry(**{OPT_ALLOW_CONFIG: True})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    registry = er.async_get(hass)
+    entity_id = registry.async_get_entity_id(
+        "select", DOMAIN, "SYNTHETIC0001_ch0_wdr_level"
+    )
+    assert entity_id is not None
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert "WDR level" in state.attributes["friendly_name"]
+    assert entity_id != "select.front_gate"
