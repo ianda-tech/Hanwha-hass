@@ -10,6 +10,7 @@ import asyncio
 import logging
 import re
 import ssl
+import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
 from typing import Any
@@ -73,6 +74,10 @@ _CONFIG_VIEWS = (
 )
 
 _DEFAULT_TIMEOUT = ClientTimeout(total=30, connect=15, sock_connect=15)
+# A codec change on the XNO-A9084R is applied, then shows up in the view
+# a few seconds later, often after the stream restarts.
+WRITE_SETTLE_SECONDS = 10.0
+WRITE_SETTLE_INTERVAL = 1.0
 _STREAM_TIMEOUT = ClientTimeout(total=None, connect=20, sock_connect=20, sock_read=None)
 _VIEW_ACCEPT = "application/json,text/plain,*/*"
 _TEXT_ACCEPT = "text/plain,*/*"
@@ -437,12 +442,17 @@ class SunapiClient:
         submenu: str,
         action: str,
         params: dict[str, Any],
+        *,
+        settle_seconds: float = WRITE_SETTLE_SECONDS,
+        settle_interval: float = WRITE_SETTLE_INTERVAL,
     ) -> dict[str, str]:
         """Change one allowed setting, then read that submenu back.
 
         The write lock keeps configuration changes one at a time, including
-        the readback. Any other action or parameter is refused before the
-        camera is contacted.
+        the readback. Profile changes such as codec can take several seconds
+        to show up, so the view is polled until the written value is present
+        or ``settle_seconds`` has passed. Any other action or parameter is
+        refused before the camera is contacted.
         """
         ensure_allowed(cgi, submenu, action, params)
         view_params = {
@@ -454,13 +464,25 @@ class SunapiClient:
             await self.request(
                 cgi, submenu=submenu, action=action, params=params
             )
-            viewed = await self.request(
-                cgi,
-                submenu=submenu,
-                action="view",
-                params=view_params or None,
-            )
+            deadline = time.monotonic() + max(0.0, settle_seconds)
+            viewed = await self._view_after_write(cgi, submenu, view_params)
+            while not _readback_matches(viewed.flat, params):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                await asyncio.sleep(min(settle_interval, remaining))
+                viewed = await self._view_after_write(cgi, submenu, view_params)
         return viewed.flat
+
+    async def _view_after_write(
+        self, cgi: str, submenu: str, view_params: dict[str, Any]
+    ):
+        return await self.request(
+            cgi,
+            submenu=submenu,
+            action="view",
+            params=view_params or None,
+        )
 
     async def _read_wiseai(self) -> dict[str, str] | None:
         result = await self.request(
@@ -842,6 +864,28 @@ def _mark_snapshot(event: HanwhaEvent) -> HanwhaEvent:
     if event.snapshot:
         return event
     return replace(event, snapshot=True)
+
+
+def _readback_matches(flat: dict[str, str], params: dict[str, Any]) -> bool:
+    """Whether the view already shows every setting that was written."""
+    channel = str(params.get("Channel", 0))
+    profile = params.get("Profile")
+    folded = {key.lower(): value for key, value in flat.items() if value != ""}
+    for key, value in params.items():
+        if key in {"Channel", "Profile"}:
+            continue
+        wanted = str(value).strip()
+        if profile in (None, ""):
+            candidates = (f"channel.{channel}.{key}".lower(), key.lower())
+        else:
+            candidates = (
+                f"channel.{channel}.profile.{profile}.{key}".lower(),
+                f"profile.{profile}.{key}".lower(),
+            )
+        found = next((folded[item] for item in candidates if item in folded), None)
+        if found is None or found.strip() != wanted:
+            return False
+    return True
 
 
 def _public_path(url: URL) -> str:

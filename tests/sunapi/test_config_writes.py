@@ -163,6 +163,36 @@ async def test_image_set_reads_back(monkeypatch) -> None:
     assert [call["action"] for call in calls] == ["set", "view"]
 
 
+async def test_codec_readback_waits_for_a_late_value(monkeypatch) -> None:
+    """H265 to H264 is accepted when the view catches up within the settle window."""
+    calls = []
+
+    def script(url, headers):
+        calls.append(url.query.get("action"))
+        if url.query.get("action") == "update":
+            assert url.query["EncodingType"] == "H264"
+            return _Response(200, b"OK\n", {"Content-Type": "text/plain"})
+        if calls.count("view") < 3:
+            body = b"Channel.0.Profile.1.EncodingType=H265\n"
+        else:
+            body = b"Channel.0.Profile.1.EncodingType=H264\n"
+        return _Response(200, body, {"Content-Type": "text/plain"})
+
+    _install_session(monkeypatch, script)
+    client = SunapiClient("127.0.0.1", port=80, username="ha", password="secret")
+    flat = await client.apply_setting(
+        "media.cgi",
+        "videoprofile",
+        "update",
+        {"Channel": 0, "Profile": 1, "EncodingType": "H264"},
+        settle_seconds=2,
+        settle_interval=0.01,
+    )
+    await client.close()
+    assert flat["Channel.0.Profile.1.EncodingType"] == "H264"
+    assert calls == ["update", "view", "view", "view"]
+
+
 async def test_profile_update_reads_back(monkeypatch) -> None:
     """Video profile changes use update, then a view of that profile."""
     calls = []
@@ -357,14 +387,19 @@ async def test_each_setting_is_written_and_read_back(
 async def test_two_writes_do_not_overlap(monkeypatch) -> None:
     """The second change waits until the first set and its readback finish."""
     order = []
+    last_setting = ""
 
     def script(url, headers):
-        order.append(url.query["action"] + ":" + url.query.get("DayNightMode", url.query.get("Brightness", "")))
-        if url.query["action"] == "view" and "DayNightMode" in url.query:
+        nonlocal last_setting
+        action = url.query["action"]
+        if action == "set":
+            last_setting = url.query.get("DayNightMode", url.query.get("Brightness", ""))
+        order.append(action + ":" + (last_setting if action == "view" else url.query.get("DayNightMode", url.query.get("Brightness", ""))))
+        if action == "view" and last_setting == "Color":
             return _Response(
                 200, b"Channel.0.DayNightMode=Color\n", {"Content-Type": "text/plain"}
             )
-        if url.query["action"] == "view":
+        if action == "view":
             return _Response(
                 200, b"Channel.0.Brightness=10\n", {"Content-Type": "text/plain"}
             )
@@ -379,4 +414,4 @@ async def test_two_writes_do_not_overlap(monkeypatch) -> None:
         "image.cgi", "camera", "set", {"Channel": 0, "Brightness": "10"}
     )
     await client.close()
-    assert order == ["set:Color", "view:", "set:10", "view:"]
+    assert order == ["set:Color", "view:Color", "set:10", "view:10"]
