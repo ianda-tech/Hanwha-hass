@@ -89,6 +89,7 @@
       "face": { "name": "Face" },
       "license_plate": { "name": "Licence plate" },
       "line_crossing": { "name": "Line crossing" },
+      "tailgating": { "name": "Tailgating" },
       "intrusion": { "name": "Intrusion" },
       "loitering": { "name": "Loitering" },
       "enter": { "name": "Enter" },

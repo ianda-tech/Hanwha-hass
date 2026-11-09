@@ -48,6 +48,7 @@ class HanwhaEventListener:
         self.last_event_at: datetime | None = None
         self.last_event_name: str | None = None
         self._states: dict[tuple[Any, ...], bool] = {}
+        self._events: dict[tuple[Any, ...], HanwhaEvent] = {}
         self._listeners: list[Callable[[], None]] = []
         self._event_callbacks: list[Callable[[HanwhaEvent], None]] = []
         self._unknown: deque[str] = deque(maxlen=50)
@@ -70,6 +71,21 @@ class HanwhaEventListener:
         if not seen:
             return None
         return any(seen)
+
+    def latest(
+        self, channel: int | None, kind: str, rule_id: str | None = None
+    ) -> HanwhaEvent | None:
+        """Return the newest stored event for a sensor, including its rule name."""
+        if rule_id is not None:
+            return self._events.get((channel, kind, rule_id))
+        matches = [
+            event
+            for (seen_channel, seen_kind, _rule), event in self._events.items()
+            if seen_kind == kind and (channel is None or seen_channel in (channel, None))
+        ]
+        if not matches:
+            return None
+        return matches[-1]
 
     def is_on(
         self, channel: int | None, kind: str, rule_id: str | None = None
@@ -198,7 +214,9 @@ class HanwhaEventListener:
         self.last_event_at = event.occurred_at or dt_util.utcnow()
         if event.state is None:
             return
-        self._states[(event.channel, event.kind, event.rule_id)] = event.state
+        key = (event.channel, event.kind, event.rule_id)
+        self._states[key] = event.state
+        self._events[key] = event
 
     def _publish(self, event: HanwhaEvent) -> None:
         self.hass.bus.async_fire(

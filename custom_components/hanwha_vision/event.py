@@ -16,6 +16,7 @@ EVENT_TYPES = [
     "face",
     "license_plate",
     "line_crossing",
+    "tailgating",
     "intrusion",
     "enter",
     "exit",
@@ -93,12 +94,13 @@ class HanwhaAnalyticsEvent(HanwhaEntity, EventEntity):
             return
         if event.kind not in self.event_types:
             return
-        self._trigger_event(
-            event.kind,
-            {
-                "event_name": event.event_name,
-                "rule_id": event.rule_id,
-                "sub_type": event.sub_type,
-            },
-        )
+        attributes = {
+            "event_name": event.event_name,
+            "rule_id": event.rule_id,
+            "sub_type": event.sub_type,
+        }
+        rule_name = event.attributes.get("rule_name")
+        if isinstance(rule_name, str) and rule_name:
+            attributes["rule_name"] = rule_name
+        self._trigger_event(event.kind, attributes)
         self.async_write_ha_state()

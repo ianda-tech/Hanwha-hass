@@ -37,6 +37,7 @@ SPECS: tuple[BinarySpec, ...] = (
     BinarySpec("face", "face", BinarySensorDeviceClass.OCCUPANCY),
     BinarySpec("license_plate", "license_plate", BinarySensorDeviceClass.OCCUPANCY),
     BinarySpec("line_crossing", "line_crossing", BinarySensorDeviceClass.MOTION),
+    BinarySpec("tailgating", "tailgating", BinarySensorDeviceClass.MOTION),
     BinarySpec("intrusion", "intrusion", BinarySensorDeviceClass.MOTION),
     BinarySpec("loitering", "loitering", BinarySensorDeviceClass.MOTION),
     BinarySpec("enter", "enter", BinarySensorDeviceClass.MOTION),
@@ -213,6 +214,20 @@ class HanwhaBinarySensor(HanwhaEntity, BinarySensorEntity):
     def is_on(self) -> bool:
         """Return the latest event state."""
         return self._listener.is_on(self._channel, self._kind, self._rule_id)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, str]:
+        """Expose the WiseAI or IVA rule id and name when the event has them."""
+        event = self._listener.latest(self._channel, self._kind, self._rule_id)
+        if event is None:
+            return {}
+        attributes: dict[str, str] = {}
+        if event.rule_id:
+            attributes["rule_id"] = event.rule_id
+        rule_name = event.attributes.get("rule_name")
+        if isinstance(rule_name, str) and rule_name:
+            attributes["rule_name"] = rule_name
+        return attributes
 
     async def async_added_to_hass(self) -> None:
         """Subscribe to the event listener."""

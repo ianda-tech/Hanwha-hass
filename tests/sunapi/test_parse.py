@@ -159,6 +159,150 @@ def test_text_events_and_dedupe() -> None:
     assert [event.kind for event in kept] == ["motion", "line_crossing", "line_crossing"]
 
 
+def test_wiseai_priority_events_and_tailgating_aliases() -> None:
+    """Person, line crossing, loitering, and best-effort tailgating names.
+
+    LineCrossing plus ClassTypes=Person follows the WiseAI shape published
+    for ONVIF Profile M. Tailgating tokens are accepted but not confirmed
+    on an XNO-A9084R capture.
+    """
+    body = json.dumps(
+        {
+            "EventStatus": [
+                {
+                    "EventName": "OpenSDK",
+                    "Source": {
+                        "Channel": 0,
+                        "AppID": "WiseAI",
+                        "AppEvent": "LineCrossing",
+                        "RuleIndex": 2,
+                        "RuleName": "Driveway",
+                    },
+                    "Data": {"State": True},
+                },
+                {
+                    "EventName": "OpenSDK",
+                    "Source": {
+                        "Channel": 0,
+                        "AppID": "WiseAI",
+                        "AppEvent": "ObjectDetection",
+                        "RuleIndex": 1,
+                        "RuleName": "People",
+                    },
+                    "Data": {"State": True, "ClassTypes": "Human"},
+                },
+                {
+                    "EventName": "OpenSDK",
+                    "Source": {
+                        "Channel": 0,
+                        "AppID": "WiseAI",
+                        "AppEvent": "IvaArea",
+                        "RuleIndex": 4,
+                        "RuleName": "Lobby",
+                    },
+                    "Data": {"State": True, "Action": "Loitering"},
+                },
+                {
+                    "EventName": "OpenSDK",
+                    "Source": {
+                        "Channel": 0,
+                        "AppID": "WiseAI",
+                        "AppEvent": "TailgatingDetection",
+                        "RuleIndex": 3,
+                        "RuleName": "Door",
+                    },
+                    "Data": {"State": True},
+                },
+                {
+                    "EventName": "VideoAnalytics.Tailgating",
+                    "Source": {"Channel": 0, "LineID": 5},
+                    "Data": {"State": False},
+                },
+                {
+                    "EventName": "OpenSDK",
+                    "Source": {
+                        "Channel": 0,
+                        "AppID": "WiseAI",
+                        "AppEvent": "LineCrossing",
+                        "RuleIndex": 6,
+                        "RuleName": "Gate tailgating",
+                    },
+                    "Data": {"State": True},
+                },
+                {
+                    "EventName": "OpenSDK",
+                    "Source": {
+                        "Channel": 0,
+                        "AppEvent": "SocialDistancing",
+                        "RuleIndex": 7,
+                    },
+                    "Data": {"State": True},
+                },
+                {
+                    "EventName": "OpenSDK",
+                    "Source": {"Channel": 0, "AppEvent": "FutureAnalytic"},
+                    "Data": {"State": True, "MysteryField": "kept"},
+                },
+            ]
+        }
+    ).encode()
+    events = parse_event_document(body, "application/json")
+    by_kind_rule = {(event.kind, event.rule_id): event for event in events}
+
+    line = by_kind_rule[("line_crossing", "2")]
+    assert line.state is True
+    assert line.attributes["rule_name"] == "Driveway"
+    assert line.sub_type == "LineCrossing"
+
+    person = by_kind_rule[("person", "1")]
+    assert person.state is True
+    assert person.attributes["rule_name"] == "People"
+
+    loitering = by_kind_rule[("loitering", "4")]
+    assert loitering.attributes["rule_name"] == "Lobby"
+    assert ("intrusion", "4") not in by_kind_rule
+
+    assert by_kind_rule[("tailgating", "3")].attributes["rule_name"] == "Door"
+    assert by_kind_rule[("tailgating", "5")].state is False
+    assert ("tailgating", "6") in by_kind_rule
+    assert ("line_crossing", "6") in by_kind_rule
+    assert by_kind_rule[("tailgating", "7")].sub_type == "SocialDistancing"
+
+    unknown = [event for event in events if event.kind == "unknown"]
+    assert len(unknown) == 1
+    assert unknown[0].sub_type == "FutureAnalytic"
+    assert unknown[0].attributes["MysteryField"] == "kept"
+
+
+def test_text_aliases_for_person_line_and_tailgating() -> None:
+    """Key=value parts use the same analytic names as the JSON stream."""
+    text = "\n".join(
+        [
+            "Channel.0.ObjectDetection.Human=True",
+            "Channel.0.VideoAnalytics.Loitering.DefinedAreaID.3=True",
+            "Channel.0.OpenSDK.WiseAI.Tailgating=True",
+            "Channel.0.VideoAnalytics.Passing.LineID.1=True",
+        ]
+    )
+    events = parse_event_document(text.encode(), "text/plain")
+    found = {(event.kind, event.rule_id, event.state) for event in events}
+    assert ("person", None, True) in found
+    assert ("loitering", "3", True) in found
+    assert ("tailgating", None, True) in found
+    assert ("line_crossing", "1", True) in found
+
+
+def test_priority_sensors_are_enabled() -> None:
+    """The owner's priority sensors exist and are on by default."""
+    from custom_components.hanwha_vision.binary_sensor import SPECS
+
+    enabled = {spec.kind: spec.enabled for spec in SPECS}
+    assert enabled["person"] is True
+    assert enabled["line_crossing"] is True
+    assert enabled["loitering"] is True
+    assert enabled["tailgating"] is True
+
+
 def test_error_bodies() -> None:
     """Both JSON and NG text expose account lockout as code 490."""
     payload = _json("error_490.json")

@@ -74,6 +74,8 @@ _AUDIO = {
 _VIDEO = {
     "passing": "line_crossing",
     "linecrossing": "line_crossing",
+    "linecross": "line_crossing",
+    "virtualline": "line_crossing",
     "intrusion": "intrusion",
     "entering": "enter",
     "enter": "enter",
@@ -84,15 +86,38 @@ _VIDEO = {
     "disappearing": "disappear",
     "disappear": "disappear",
     "loitering": "loitering",
+    "loiter": "loitering",
+    "tailgating": "tailgating",
+    "tailgate": "tailgating",
 }
 
 _APP_EVENT = {
     "objectdetection": "object_detection",
     "ivaarea": "intrusion",
     "linecrossing": "line_crossing",
+    "linecrossingdetection": "line_crossing",
+    "loiteringdetection": "loitering",
+    "tailgatingdetection": "tailgating",
     "slipandfalldetection": "slip_and_fall",
     "crowdcountchanged": "crowd",
 }
+
+# XNO-A9084R datasheets list social distancing, not a separate tailgating
+# token. Treat it as tailgating until a capture shows the real name.
+_ASSUMED_TAILGATING = {
+    "socialdistancing",
+    "socialdistancingdetection",
+}
+
+_HINT_KEYS = (
+    "Action",
+    "DetectionType",
+    "EventType",
+    "IVAType",
+    "Mode",
+    "AnalyticsType",
+    "RuleType",
+)
 
 # One-shot analytics may repeat state=true for a new occurrence.
 ONE_SHOT_KINDS = frozenset(
@@ -104,6 +129,7 @@ ONE_SHOT_KINDS = frozenset(
         "disappear",
         "intrusion",
         "loitering",
+        "tailgating",
         "slip_and_fall",
         "crowd",
     }
@@ -181,6 +207,9 @@ def events_from_schema_item(item: dict[str, Any]) -> list[HanwhaEvent]:
     attributes, redacted = _public_attributes(source, data)
     if redacted:
         attributes = {**attributes, "sensitive_redacted": True}
+    rule_name = _first_text(source, data, "RuleName", "LineName", "AreaName")
+    if rule_name:
+        attributes = {**attributes, "rule_name": rule_name}
     rule_id = _schema_rule_id(source, data)
     kinds = _kinds_for_schema(name, source, data)
     if not kinds:
@@ -357,21 +386,39 @@ def _kinds_for_schema(
 def _opensdk_kinds(
     source: dict[str, Any], data: dict[str, Any]
 ) -> list[tuple[str, str | None, str | None]]:
+    """Map a WiseAI or other OpenSDK part onto one or more sensor kinds.
+
+    ``AppEvent=LineCrossing`` and ``ClassTypes=Person`` are the shapes
+    published for WiseAI. Tailgating names are accepted but not yet
+    confirmed on an XNO-A9084R capture.
+    """
     app_event = str(source.get("AppEvent") or data.get("AppEvent") or "")
-    mapped = _APP_EVENT.get(_compact(app_event))
+    primary = _classify_analytic(app_event)
+    hints = _hint_kinds(source, data)
     object_kinds = _object_type_kinds(data)
+    label = app_event or None
     results: list[tuple[str, str | None, str | None]] = []
-    if mapped == "object_detection" and object_kinds:
-        results.extend((kind, app_event or kind, None) for kind in object_kinds)
-    elif mapped:
-        results.append((mapped, app_event or None, None))
-        results.extend((kind, app_event or kind, None) for kind in object_kinds)
+    if primary == "intrusion":
+        primary = _more_specific(primary, hints) or primary
+    if primary == "object_detection":
+        if object_kinds:
+            results.extend((kind, label or kind, None) for kind in object_kinds)
+        else:
+            results.append(("object_detection", label, None))
+    elif primary:
+        results.append((primary, label, None))
     elif object_kinds:
-        results.extend((kind, app_event or kind, None) for kind in object_kinds)
+        results.extend((kind, label or kind, None) for kind in object_kinds)
     elif app_event:
         results.append(("unknown", app_event, None))
     else:
         results.append(("unknown", "OpenSDK", None))
+    for extra in ("tailgating", "loitering", "line_crossing", "person"):
+        if extra in hints and all(kind != extra for kind, _sub, _rule in results):
+            # A line or area event whose rule or action names the analytic.
+            if extra == "person" and primary not in {None, "object_detection"}:
+                continue
+            results.append((extra, label or extra, None))
     return results
 
 
@@ -392,14 +439,18 @@ def _object_kinds(
 
 def _object_type_kinds(data: dict[str, Any]) -> list[str]:
     kinds: list[str] = []
-    raw_types = data.get("ObjectTypes") or data.get("ObjectType") or ""
-    if isinstance(raw_types, (list, tuple)):
-        parts = [str(item) for item in raw_types]
-    else:
-        parts = [part.strip() for part in str(raw_types).split(",")]
+    parts: list[str] = []
+    for key in ("ObjectTypes", "ObjectType", "ClassTypes", "ClassType", "ObjectClass"):
+        raw_types = data.get(key)
+        if raw_types in (None, ""):
+            continue
+        if isinstance(raw_types, (list, tuple)):
+            parts.extend(str(item) for item in raw_types)
+        else:
+            parts.extend(part.strip() for part in str(raw_types).split(","))
     for part in parts:
-        kind = _OBJECT.get(_compact(part))
-        if kind and kind not in kinds:
+        kind = _classify_analytic(part)
+        if kind in {"person", "vehicle", "face", "license_plate"} and kind not in kinds:
             kinds.append(kind)
     details = data.get("ObjectTypeDetails") or ""
     detail_text = details if isinstance(details, str) else ",".join(
@@ -421,22 +472,28 @@ def _kind_from_path(path: str) -> tuple[str, str | None, str | None]:
     lowered = path.lower()
     if lowered.startswith("objectdetection"):
         suffix = path.split(".", 1)[1] if "." in path else ""
-        kind = _OBJECT.get(_compact(suffix))
-        if kind:
-            return kind, suffix, None
+        head = suffix.split(".", 1)[0]
+        kind = _classify_analytic(head) if head else None
+        if kind and kind != "object_detection":
+            return kind, head, None
         return "object_detection", suffix or None, None
     if lowered.startswith("videoanalytics."):
         suffix = path.split(".", 1)[1]
         head = suffix.split(".", 1)[0]
-        return _VIDEO.get(_compact(head), "unknown"), head, None
+        return _classify_analytic(head) or "unknown", head, None
     if lowered.startswith("audioanalytics."):
         suffix = path.split(".", 1)[1]
         head = suffix.split(".", 1)[0]
         return _AUDIO.get(_compact(head), "audio"), head, None
     if lowered.startswith("opensdk."):
+        for segment in reversed(path.split(".")):
+            kind = _classify_analytic(segment)
+            if kind and kind != "object_detection":
+                return kind, segment, None
+            if kind == "object_detection":
+                return kind, segment, None
         leaf = path.rsplit(".", 1)[-1]
-        mapped = _APP_EVENT.get(_compact(leaf))
-        return (mapped or "unknown"), leaf, None
+        return "unknown", leaf, None
     if lowered.startswith("systemevent."):
         suffix = path.split(".", 1)[1]
         mapped = _DIRECT.get(_compact(suffix))
@@ -452,11 +509,84 @@ def _kind_from_path(path: str) -> tuple[str, str | None, str | None]:
 
 
 def _schema_rule_id(source: dict[str, Any], data: dict[str, Any]) -> str | None:
-    for key in ("ROIID", "LineID", "DefinedAreaID", "RegionID", "RuleID", "AreaID"):
+    for key in (
+        "RuleIndex",
+        "ROIID",
+        "LineID",
+        "DefinedAreaID",
+        "RegionID",
+        "RuleID",
+        "AreaID",
+    ):
         if key in source and source[key] not in (None, ""):
             return str(source[key])
         if key in data and data[key] not in (None, ""):
             return str(data[key])
+    return None
+
+
+def _classify_analytic(token: str) -> str | None:
+    """Map one analytic token onto a sensor kind.
+
+    Names containing ``tailgat`` are accepted even though that token is not
+    in the public XNO-A9084R analytics list. Social distancing is the closest
+    event that datasheet does list, and is treated as the same sensor until
+    a capture confirms the firmware's name.
+    """
+    compact = _compact(token)
+    if not compact:
+        return None
+    if "tailgat" in compact or compact in _ASSUMED_TAILGATING:
+        return "tailgating"
+    if compact in {"people", "pedestrian", "humans"}:
+        return "person"
+    if compact in _OBJECT:
+        return _OBJECT[compact]
+    if compact in _VIDEO:
+        return _VIDEO[compact]
+    if compact in _APP_EVENT:
+        return _APP_EVENT[compact]
+    return None
+
+
+def _hint_kinds(source: dict[str, Any], data: dict[str, Any]) -> set[str]:
+    """Kinds implied by action, mode, or a rule name that is itself an analytic."""
+    found: set[str] = set()
+    for key in _HINT_KEYS:
+        for bucket in (source, data):
+            value = bucket.get(key)
+            if isinstance(value, str):
+                kind = _classify_analytic(value)
+                if kind:
+                    found.add(kind)
+    rule_name = _first_text(source, data, "RuleName", "LineName", "AreaName")
+    if rule_name:
+        compact = _compact(rule_name)
+        if "tailgat" in compact:
+            found.add("tailgating")
+        else:
+            kind = _classify_analytic(rule_name)
+            if kind and kind != "object_detection":
+                found.add(kind)
+    return found
+
+
+def _more_specific(primary: str | None, hints: set[str]) -> str | None:
+    """Prefer loitering or tailgating over a generic IVA-area event."""
+    if primary != "intrusion":
+        return primary
+    for kind in ("tailgating", "loitering", "enter", "exit", "appear", "disappear"):
+        if kind in hints:
+            return kind
+    return primary
+
+
+def _first_text(source: dict[str, Any], data: dict[str, Any], *keys: str) -> str | None:
+    for key in keys:
+        for bucket in (source, data):
+            value = bucket.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
     return None
 
 

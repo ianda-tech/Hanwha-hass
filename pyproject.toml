@@ -1,6 +1,6 @@
 [project]
 name = "hanwha-hass"
-version = "0.1.0"
+version = "0.1.1"
 description = "Home Assistant integration for Hanwha Vision (Wisenet) cameras and NVRs"
 readme = "README.md"
 requires-python = ">=3.12"

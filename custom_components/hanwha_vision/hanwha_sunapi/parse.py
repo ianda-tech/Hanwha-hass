@@ -42,6 +42,10 @@ _MODE_KIND = {
     "appear": "appear",
     "disappearing": "disappear",
     "loitering": "loitering",
+    "loiter": "loitering",
+    "tailgating": "tailgating",
+    "tailgate": "tailgating",
+    "socialdistancing": "tailgating",
     "iva": "intrusion",
 }
 
@@ -229,7 +233,11 @@ def rules_from_flat(flat: dict[str, str]) -> list[AnalyticsRule]:
             channel = int(line.group(1))
             rule_id = line.group(2)
             mode_key = f"channel.{channel}.line.{rule_id}.mode"
-            kind = _MODE_KIND.get(modes.get(mode_key, "").strip().lower(), "line_crossing")
+            kind = _MODE_KIND.get(
+                _compact_mode(modes.get(mode_key, "")), "line_crossing"
+            )
+            if "tailgat" in value.lower():
+                kind = "tailgating"
             rules.append(
                 AnalyticsRule(
                     channel=channel, kind=kind, rule_id=rule_id, name=value.strip()
@@ -243,7 +251,9 @@ def rules_from_flat(flat: dict[str, str]) -> list[AnalyticsRule]:
             mode_key = f"channel.{channel}.definedarea.{rule_id}.mode"
             alt_key = f"channel.{channel}.area.{rule_id}.mode"
             mode = modes.get(mode_key) or modes.get(alt_key) or ""
-            kind = _MODE_KIND.get(mode.strip().lower(), "intrusion")
+            kind = _MODE_KIND.get(_compact_mode(mode), "intrusion")
+            if "tailgat" in value.lower():
+                kind = "tailgating"
             rules.append(
                 AnalyticsRule(
                     channel=channel, kind=kind, rule_id=rule_id, name=value.strip()
@@ -354,6 +364,10 @@ def _prefixed(flat: dict[str, str], prefix: str, leaf: str) -> str | None:
 
 def _lower_key(key: str) -> str:
     return key.lower()
+
+
+def _compact_mode(value: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", value.strip().lower())
 
 
 def _optional_int(value: Any) -> int | None:

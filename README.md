@@ -16,7 +16,7 @@ Official SUNAPI behaviour is described in Hanwha's STEP documents (SUNAPI v2.6.8
 - Device registry entry from `system.cgi?msubmenu=deviceinfo` (model, firmware, serial, MAC).
 - Main and sub camera entities. Stream URLs come from `media.cgi?msubmenu=streamuri` (`rtsp://<ip>:554/profileN/media.smp`). Credentials are added only when Home Assistant opens the stream.
 - A snapshot from `video.cgi?msubmenu=snapshot`.
-- Binary sensors from the long-poll event stream `eventstatus.cgi?msubmenu=eventstatus&action=monitordiff&SchemaBased=True`: motion, tamper, audio, person, vehicle, face, licence plate, and IVA such as line crossing, intrusion, enter, exit, appear, and loitering. Audio classification, defocus, fog, and vehicle sub-types are created disabled; enable them from the entity registry if the camera sends them.
+- Binary sensors from the long-poll event stream `eventstatus.cgi?msubmenu=eventstatus&action=monitordiff&SchemaBased=True`: motion, tamper, audio, person, vehicle, face, licence plate, line crossing, tailgating, loitering, intrusion, enter, exit, and appear. Person, line crossing, loitering, and tailgating are enabled by default. Audio classification, defocus, fog, and vehicle sub-types are created disabled; enable them from the entity registry if the camera sends them. When an event names a WiseAI or IVA rule, the binary sensor attribute `rule_name` (and `rule_id`) carries it.
 - Alarm input and output *state* when `io.cgi` lists them. Nothing is switched.
 - A WiseAI "running" sensor when `opensdk.cgi` reports the app.
 - An analytics event entity for occurrences, plus a Home Assistant event `hanwha_vision_event` for every stream update, including event names this integration does not recognise.
@@ -24,6 +24,19 @@ Official SUNAPI behaviour is described in Hanwha's STEP documents (SUNAPI v2.6.8
 - A diagnostics download with the password, username, serial, and MAC removed.
 
 While the event stream is down, event binary sensors go `unavailable` rather than staying on a stale "clear".
+
+### Event names
+
+Person, line crossing, and loitering are mapped from both native SUNAPI names and WiseAI `OpenSDK` events:
+
+| Sensor | Confirmed names | Assumed until a capture |
+| --- | --- | --- |
+| Person | `ObjectDetection` with `ObjectTypes` or WiseAI `ClassTypes` of `Person`; `ObjectDetection.Person`; `Human` | `People`, `Pedestrian` |
+| Line crossing | `VideoAnalytics.Passing`; WiseAI `AppEvent=LineCrossing` with `RuleIndex` and `RuleName` (for example `LineCross`) | `LineCross`, `VirtualLine` |
+| Loitering | `VideoAnalytics.Loitering`; virtual-area mode `Loitering` | WiseAI `AppEvent=Loitering` or `LoiteringDetection`; an `IvaArea` event whose action or mode is loitering |
+| Tailgating | — | Any event or rule whose name contains `tailgat` (`Tailgating`, `TailgatingDetection`, a line rule named for tailgating). The XNO-A9084R datasheet does not list tailgating; it lists social distancing, so `SocialDistancing` is also mapped onto this sensor until a `monitordiff` capture shows the firmware's real token. |
+
+Anything that still does not match is published on `hanwha_vision_event` with its original name. Run `scripts/capture.py` while someone triggers the rule if the sensor stays off.
 
 The integration can sit next to UniFi Protect and Home Assistant's ONVIF integration. It does not replace either of them.
 
