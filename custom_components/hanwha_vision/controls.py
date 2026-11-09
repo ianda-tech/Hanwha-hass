@@ -164,7 +164,22 @@ def lookup_value(
         value = folded.get(candidate.lower())
         if value is not None:
             return value
-    return None
+    suffix = f".{parameter.lower()}"
+    if profile_id is None:
+        prefix = f"channel.{channel}."
+        matches = [
+            key
+            for key in folded
+            if key.startswith(prefix) and key.endswith(suffix) and ".profile." not in key
+        ]
+    else:
+        prefix = f"channel.{channel}.profile.{profile_id}."
+        matches = [
+            key for key in folded if key.startswith(prefix) and key.endswith(suffix)
+        ]
+    if not matches:
+        return None
+    return folded[min(matches, key=len)]
 
 
 def _image_control(

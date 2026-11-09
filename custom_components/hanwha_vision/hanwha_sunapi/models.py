@@ -121,6 +121,7 @@ class DeviceSnapshot:
     object_types: list[str] = field(default_factory=list)
     views: dict[str, dict[str, str]] = field(default_factory=dict)
     capabilities: dict = field(default_factory=dict)
+    capability_source: str = "attributes"
 
     @property
     def channels(self) -> list[int]:

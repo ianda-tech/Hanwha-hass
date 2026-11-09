@@ -243,6 +243,9 @@ async def test_diagnostics_redact_secrets(hass: HomeAssistant, monkeypatch) -> N
     assert "capability_count" in payload["collection"]
     assert "control_count" in payload["collection"]
     assert "view_keys" in payload["collection"]
+    assert "capability_source" in payload["collection"]
+    assert "camera" in payload["view_key_names"]
+    assert "attempts" in payload["attributes"]
     assert all("profile" in stream["path"] for stream in payload["streams"])
     assert "rtsp://" not in rendered
 

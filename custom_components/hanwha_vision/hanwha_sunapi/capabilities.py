@@ -84,18 +84,32 @@ class ParameterCapability:
 def parse_capabilities(document: str) -> dict[str, ParameterCapability]:
     """Parse an attributes document into ``submenu:Name`` capabilities."""
     found: dict[str, ParameterCapability] = {}
-    text = document.strip()
+    text = document.strip().lstrip("\ufeff")
     if not text:
         return found
-    if text.startswith("<"):
-        try:
-            root = ET.fromstring(text)
-        except ET.ParseError:
-            root = None
+    if text.lstrip().startswith("<"):
+        root = _parse_root(text)
         if root is not None:
             _walk_xml(root, [], found)
+        if not found:
+            _walk_markup(text, found)
     _walk_lines(text, found)
     return found
+
+
+def _parse_root(text: str) -> ET.Element | None:
+    for candidate in (text, _strip_namespaces(text)):
+        try:
+            return ET.fromstring(candidate)
+        except ET.ParseError:
+            continue
+    return None
+
+
+def _strip_namespaces(text: str) -> str:
+    """Drop xmlns declarations and prefixes so a partial document can parse."""
+    cleaned = re.sub(r"""\sxmlns(?::[\w.-]+)?=(['"]).*?\1""", "", text)
+    return re.sub(r"(</?)[\w.-]+:", r"\1", cleaned)
 
 
 def _walk_xml(
@@ -106,7 +120,7 @@ def _walk_xml(
     tag = _local(element.tag)
     name = _node_name(element)
     path = ancestors + [name]
-    if tag.lower() == "parameter" or name.lower() in _PARAMETER_TAGS:
+    if tag.lower() in {"parameter", "attribute"} or name.lower() in _PARAMETER_TAGS:
         # The parameter's own name is not an ancestor. WiseStream would
         # otherwise be read as the wisestream submenu.
         spec = _from_parameter(element, ancestors)
@@ -129,10 +143,14 @@ def _from_parameter(
     full_name = f"{prefixed}.{raw_name}" if prefixed else raw_name
     options = _enum_items(element)
     minimum, maximum = _limits(element)
-    if not options and element.text and element.text.strip():
-        options, minimum, maximum = _interpret_inline(
-            element.text.strip(), minimum, maximum
-        )
+    inline = (element.attrib.get("value") or element.attrib.get("values") or "").strip()
+    if not inline and element.text and element.text.strip():
+        inline = element.text.strip()
+    if not options and inline:
+        options, minimum, maximum = _interpret_inline(inline, minimum, maximum)
+    kind = (element.attrib.get("type") or element.attrib.get("dataType") or "").lower()
+    if not options and kind in {"bool", "boolean"} and minimum is None:
+        options = ["True", "False"]
     if not options and minimum is None:
         return None
     return ParameterCapability(
@@ -180,6 +198,95 @@ def _walk_lines(document: str, found: dict[str, ParameterCapability]) -> None:
             )
 
 
+def _walk_markup(document: str, found: dict[str, ParameterCapability]) -> None:
+    """Read ``<attribute name= type= value= min= max=>`` when the XML is broken."""
+    stack: list[tuple[str, str]] = []
+    for match in re.finditer(r"<(/?)([\w:.-]+)([^>]*?)(/?)>", document):
+        closing, raw_tag, attrs, empty = match.groups()
+        tag = raw_tag.split(":")[-1].lower()
+        named = _markup_attr(attrs, "name")
+        if closing:
+            if stack and stack[-1][0] == tag:
+                stack.pop()
+            continue
+        if tag in {"attribute", "parameter"} and named:
+            path = [item[1] for item in stack]
+            spec = _from_markup(named, attrs, path)
+            if spec is not None:
+                found[spec.key] = spec
+        if not empty and tag in {"group", "category", "submenu", "cgi", "action"} and named:
+            stack.append((tag, named))
+
+
+def _from_markup(
+    raw_name: str, attrs: str, path: list[str]
+) -> ParameterCapability | None:
+    submenu = _submenu_from_path(path)
+    if submenu is None:
+        submenu = _submenu_for_parameter(raw_name)
+    if submenu is None:
+        return None
+    prefixed = _codec_prefix(path)
+    full_name = f"{prefixed}.{raw_name}" if prefixed else raw_name
+    minimum = _as_float(_markup_attr(attrs, "min") or "")
+    maximum = _as_float(_markup_attr(attrs, "max") or "")
+    inline = _markup_attr(attrs, "value") or _markup_attr(attrs, "values") or ""
+    options: list[str] = []
+    if inline:
+        options, minimum, maximum = _interpret_inline(inline, minimum, maximum)
+    kind = (_markup_attr(attrs, "type") or "").lower()
+    if not options and kind in {"bool", "boolean"} and minimum is None:
+        options = ["True", "False"]
+    if not options and minimum is None:
+        return None
+    return ParameterCapability(
+        submenu=submenu,
+        name=full_name,
+        options=tuple(options),
+        minimum=minimum,
+        maximum=maximum,
+    )
+
+
+def _markup_attr(attrs: str, name: str) -> str:
+    match = re.search(
+        rf"""\b{re.escape(name)}\s*=\s*(['"])(.*?)\1""",
+        attrs,
+        re.IGNORECASE,
+    )
+    if not match:
+        return ""
+    return match.group(2).strip()
+
+
+_PARAMETER_SUBMENU = {
+    "daynightmode": "camera",
+    "compensationmode": "camera",
+    "wdrlevel": "camera",
+    "wdrmode": "camera",
+    "brightness": "camera",
+    "contrast": "camera",
+    "sharpness": "camera",
+    "saturation": "camera",
+    "exposuremode": "camera",
+    "defogmode": "defog",
+    "defoglevel": "defog",
+    "horizontalflip": "flip",
+    "verticalflip": "flip",
+    "encodingtype": "videoprofile",
+    "resolution": "videoprofile",
+    "framerate": "videoprofile",
+    "bitrate": "videoprofile",
+    "bitratecontroltype": "videoprofile",
+    "govlength": "videoprofile",
+    "wisestream": "videoprofile",
+}
+
+
+def _submenu_for_parameter(name: str) -> str | None:
+    return _PARAMETER_SUBMENU.get(re.sub(r"[^a-z0-9]", "", name.lower()))
+
+
 def _submenu_from_path(path: list[str]) -> str | None:
     for name in reversed(path):
         if name.lower() in _SUBMENUS:
@@ -198,7 +305,15 @@ def _node_name(element: ET.Element) -> str:
     """Use the SUNAPI ``name`` attribute for cgi, submenu, action and parameter."""
     tag = _local(element.tag)
     named = element.attrib.get("name")
-    if named and tag.lower() in {"cgi", "submenu", "action", "parameter", "group"}:
+    if named and tag.lower() in {
+        "cgi",
+        "submenu",
+        "action",
+        "parameter",
+        "group",
+        "category",
+        "attribute",
+    }:
         return named
     return tag
 

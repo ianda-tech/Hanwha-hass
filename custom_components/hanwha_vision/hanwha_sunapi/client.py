@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import ssl
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
@@ -34,6 +35,7 @@ from .events import (
     parse_event_document,
 )
 from .capabilities import parse_capabilities
+from .fallback import fallback_capabilities
 from .models import (
     DeviceInfo,
     DeviceSnapshot,
@@ -75,6 +77,16 @@ _STREAM_TIMEOUT = ClientTimeout(total=None, connect=20, sock_connect=20, sock_re
 _VIEW_ACCEPT = "application/json,text/plain,*/*"
 _TEXT_ACCEPT = "text/plain,*/*"
 _XML_ACCEPT = "application/xml,text/xml,text/plain,*/*"
+_ATTRIBUTE_SUFFIXES = (
+    "attributes/image",
+    "attributes/media",
+    "attributes",
+    None,
+    "attributes/image.cgi",
+    "attributes/media.cgi",
+)
+_ATTRIBUTE_BODY_LIMIT = 60 * 1024
+_REDIRECTS = frozenset({301, 302, 303, 307, 308})
 
 
 @dataclass
@@ -115,6 +127,9 @@ class SunapiClient:
         self._write_lock = asyncio.Lock()
         self._authenticated = False
         self.collection_warnings: list[str] = []
+        self.attributes_report: list[dict[str, Any]] = []
+        self.parsed_attributes: dict = {}
+        self.parsed_attribute_flags: dict[str, str] = {}
 
     async def __aenter__(self) -> SunapiClient:
         await self.open()
@@ -239,43 +254,27 @@ class SunapiClient:
     async def get_attributes_xml(self) -> str:
         """Read the capability tree. May require a higher access level.
 
-        CGI 2.6 serves this both as ``/attributes.cgi/attributes`` and as
-        ``/attributes.cgi``. The first document that contains a capability
-        tree is used.
+        CGI 2.6 splits the tree across ``/attributes/image`` and
+        ``/attributes/media`` as well as the whole ``/attributes`` document.
+        Redirects stay on this camera and are signed with the same Digest
+        header. Every attempt is kept, capped, for diagnostics.
         """
-        attempts = (
-            ("attributes", _XML_ACCEPT),
-            (None, _XML_ACCEPT),
-        )
-        best = ""
-        for suffix, accept in attempts:
-            label = "attributes.cgi" + (f"/{suffix}" if suffix else "")
-            try:
-                result = await self.request(
-                    "attributes.cgi",
-                    path_suffix=suffix,
-                    accept=accept,
-                    permission_error_on_401=True,
-                )
-            except (
-                SunapiPermissionError,
-                SunapiUnsupportedError,
-                SunapiResponseError,
-            ) as err:
-                self.collection_warnings.append(f"{label}: {err}")
+        self.attributes_report = []
+        self.parsed_attributes = {}
+        self.parsed_attribute_flags = {}
+        for suffix in _ATTRIBUTE_SUFFIXES:
+            report, full = await self._fetch_attributes(suffix)
+            self.attributes_report.append(report)
+            if not full.strip():
                 continue
-            text = result.text or ""
-            if _attributes_usable(text):
-                return text
-            if len(text) > len(best):
-                best = text
-        if best:
+            self.parsed_attributes.update(parse_capabilities(full))
+            self.parsed_attribute_flags.update(attribute_flags_from_xml(full))
+        if not self.parsed_attributes:
             self.collection_warnings.append(
-                f"attributes.cgi returned {len(best)} bytes with no setting ranges"
+                "attributes.cgi returned no setting ranges; "
+                "controls use built-in WiseNet X/P ranges"
             )
-        elif not any(item.startswith("attributes.cgi") for item in self.collection_warnings):
-            self.collection_warnings.append("attributes.cgi returned an empty body")
-        return best
+        return ""
 
     async def check_events(self, *, schema_based: bool = True) -> list[HanwhaEvent]:
         """Read one event-status snapshot."""
@@ -365,7 +364,7 @@ class SunapiClient:
                 "videoprofile view listed no profiles; streams use profile 1 and 2"
             )
         policies = await self._optional(self.get_profile_policy(), default=[])
-        attributes_xml = await self._optional(self.get_attributes_xml(), default="")
+        await self._optional(self.get_attributes_xml(), default="")
         wiseai_raw = await self._optional(self._read_wiseai(), default=None)
         rules_raw = await self._optional(self._read_rules(), default=[])
         alarm_raw = await self._optional(self._read_alarms(), default=([], []))
@@ -392,7 +391,7 @@ class SunapiClient:
                 )
             )
         alarm_inputs, alarm_outputs = alarm_raw or ([], [])
-        flags = attribute_flags_from_xml(attributes_xml or "")
+        flags = dict(self.parsed_attribute_flags)
         for cgi, submenu in _CONFIG_VIEWS:
             flat = await self._view_flat(cgi, submenu, warn=submenu == "camera")
             if not any(key.lower().startswith("channel.") for key in flat):
@@ -409,6 +408,13 @@ class SunapiClient:
                 views[submenu] = flat
         if "camera" not in views:
             self.collection_warnings.append("image.cgi camera view returned no settings")
+        parsed_capabilities = dict(self.parsed_attributes)
+        if parsed_capabilities:
+            capabilities = parsed_capabilities
+            capability_source = "attributes"
+        else:
+            capabilities = fallback_capabilities(views)
+            capability_source = "fallback"
         return DeviceSnapshot(
             device=device,
             profiles=profiles or [],
@@ -421,7 +427,8 @@ class SunapiClient:
             alarm_outputs=alarm_outputs,
             object_types=object_types or [],
             views=views,
-            capabilities=parse_capabilities(attributes_xml or ""),
+            capabilities=capabilities,
+            capability_source=capability_source,
         )
 
     async def apply_setting(
@@ -506,6 +513,68 @@ class SunapiClient:
         )
         return object_types_from_flat(result.flat)
 
+    async def _fetch_attributes(
+        self, suffix: str | None
+    ) -> tuple[dict[str, Any], str]:
+        """GET one attributes path, following same-host redirects with Digest."""
+        url = self._url("attributes.cgi", suffix)
+        requested = _public_path(url)
+        try:
+            for _hop in range(4):
+                response = await self._open_stream(
+                    url,
+                    accept=_XML_ACCEPT,
+                    permission_error_on_401=True,
+                    allow_redirects=False,
+                    extra_headers={"Cache-Control": "no-cache", "Pragma": "no-cache"},
+                )
+                status = response.status
+                content_type = response.headers.get("Content-Type", "")
+                if status in _REDIRECTS:
+                    location = response.headers.get("Location", "")
+                    await response.release()
+                    nxt = _same_host(url, location, self.host)
+                    if nxt is None:
+                        return (
+                            _attribute_report(
+                                requested,
+                                status,
+                                content_type,
+                                "",
+                                error="redirect left the camera",
+                            ),
+                            "",
+                        )
+                    url = nxt
+                    requested = _public_path(url)
+                    continue
+                body = await response.read()
+                await response.release()
+                text = body.decode("utf-8", errors="replace")
+                if status == 304:
+                    return (
+                        _attribute_report(requested, status, content_type, ""),
+                        "",
+                    )
+                return (
+                    _attribute_report(requested, status, content_type, text, secrets=(self.password, self.username)),
+                    text if status < 400 else "",
+                )
+        except (
+            SunapiPermissionError,
+            SunapiUnsupportedError,
+            SunapiResponseError,
+            SunapiConnectionError,
+        ) as err:
+            return (
+                _attribute_report(requested, None, "", "", error=type(err).__name__),
+                "",
+            )
+        return (
+            _attribute_report(requested, None, "", "", error="too many redirects"),
+            "",
+        )
+
     async def _view_flat(
         self,
         cgi: str,
@@ -567,6 +636,8 @@ class SunapiClient:
         accept: str = "application/json",
         timeout: ClientTimeout | None = None,
         permission_error_on_401: bool = False,
+        allow_redirects: bool = True,
+        extra_headers: dict[str, str] | None = None,
     ) -> Any:
         """Open a response after at most one Digest retry.
 
@@ -578,7 +649,13 @@ class SunapiClient:
         timeout = timeout or _STREAM_TIMEOUT
         async with self._lock:
             self._gate.raise_if_blocked()
-            response = await self._send(url, accept, timeout)
+            response = await self._send(
+                url,
+                accept,
+                timeout,
+                allow_redirects=allow_redirects,
+                extra_headers=extra_headers,
+            )
             if response.status == 490:
                 body = await response.read()
                 await response.release()
@@ -592,7 +669,13 @@ class SunapiClient:
                         "Authentication failed",
                         permission_error_on_401=permission_error_on_401,
                     )
-                response = await self._send(url, accept, timeout)
+                response = await self._send(
+                    url,
+                    accept,
+                    timeout,
+                    allow_redirects=allow_redirects,
+                    extra_headers=extra_headers,
+                )
                 if response.status in {401, 490, 491}:
                     body = await response.read()
                     await response.release()
@@ -605,14 +688,27 @@ class SunapiClient:
                 self._authenticated = True
             return response
 
-    async def _send(self, url: URL, accept: str, timeout: ClientTimeout) -> Any:
+    async def _send(
+        self,
+        url: URL,
+        accept: str,
+        timeout: ClientTimeout,
+        *,
+        allow_redirects: bool = True,
+        extra_headers: dict[str, str] | None = None,
+    ) -> Any:
         assert self._session is not None
         headers = {"Accept": accept}
+        if extra_headers:
+            headers.update(extra_headers)
         authorization = self._digest.authorization("GET", url)
         if authorization:
             headers["Authorization"] = authorization
         try:
-            return await self._session.get(url, headers=headers, timeout=timeout)
+            request = {"headers": headers, "timeout": timeout}
+            if not allow_redirects:
+                request["allow_redirects"] = False
+            return await self._session.get(url, **request)
         except (aiohttp.ClientError, asyncio.TimeoutError) as err:
             raise SunapiConnectionError(
                 f"Cannot reach {self.host}:{self.port}"
@@ -746,6 +842,66 @@ def _mark_snapshot(event: HanwhaEvent) -> HanwhaEvent:
     if event.snapshot:
         return event
     return replace(event, snapshot=True)
+
+
+def _public_path(url: URL) -> str:
+    """Path and query with no user, password or host."""
+    path = url.raw_path or url.path
+    if url.query_string:
+        return f"{path}?{url.query_string}"
+    return path
+
+
+def _same_host(current: URL, location: str, host: str) -> URL | None:
+    if not location:
+        return None
+    nxt = URL(location)
+    if not nxt.is_absolute():
+        return current.join(nxt)
+    if nxt.host and nxt.host != host:
+        return None
+    return nxt
+
+
+def _attribute_report(
+    path: str,
+    status: int | None,
+    content_type: str,
+    text: str,
+    *,
+    secrets: tuple[str, ...] = (),
+    error: str | None = None,
+) -> dict[str, Any]:
+    body, truncated, length = _cap_attribute_body(text, secrets)
+    report: dict[str, Any] = {
+        "path": path,
+        "status": status,
+        "content_type": content_type,
+        "length": length,
+        "truncated": truncated,
+        "body": body,
+    }
+    if error:
+        report["error"] = error
+    return report
+
+
+def _cap_attribute_body(
+    text: str, secrets: tuple[str, ...] = ()
+) -> tuple[str, bool, int]:
+    """Return a diagnostics copy with secrets removed and the length capped."""
+    cleaned = text
+    for secret in secrets:
+        if secret:
+            cleaned = cleaned.replace(secret, "**REDACTED**")
+    cleaned = re.sub(
+        r"(?i)(password|passwd|pwd)(\s*[:=]\s*[\"']?)([^\"'\s<]+)",
+        r"\1\2**REDACTED**",
+        cleaned,
+    )
+    length = len(cleaned)
+    truncated = length > _ATTRIBUTE_BODY_LIMIT
+    return cleaned[:_ATTRIBUTE_BODY_LIMIT], truncated, length
 
 
 def _attributes_usable(text: str) -> bool:

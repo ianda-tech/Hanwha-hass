@@ -63,7 +63,7 @@ class _Session:
         self.calls: list[tuple[URL, dict]] = []
         self.closed = False
 
-    async def get(self, url: URL, headers=None, timeout=None) -> _Response:
+    async def get(self, url: URL, headers=None, timeout=None, **_kwargs) -> _Response:
         self.calls.append((url, dict(headers or {})))
         step = self.script(url, headers or {})
         return step
