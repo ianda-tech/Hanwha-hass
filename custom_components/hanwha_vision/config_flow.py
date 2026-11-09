@@ -1,0 +1,292 @@
+"""Config, reauth, reconfigure and options flows."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_PASSWORD,
+    CONF_PORT,
+    CONF_USERNAME,
+    CONF_VERIFY_SSL,
+)
+from homeassistant.core import callback
+from homeassistant.helpers.device_registry import format_mac
+
+from .const import (
+    CONF_MAC,
+    CONF_USE_SSL,
+    DEFAULT_PORT,
+    DOMAIN,
+    OPT_DIAGNOSTICS,
+    OPT_SUB_STREAM,
+)
+from .hanwha_sunapi.client import SunapiClient
+from .hanwha_sunapi.errors import (
+    SunapiAccountLocked,
+    SunapiAuthError,
+    SunapiConnectionError,
+    SunapiError,
+)
+from .hanwha_sunapi.models import DeviceInfo
+
+_MAC = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
+
+_USER_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_HOST): str,
+        vol.Required(CONF_PORT): vol.All(vol.Coerce(int), vol.Range(min=1, max=65535)),
+        vol.Required(CONF_USERNAME): str,
+        vol.Required(CONF_PASSWORD): str,
+        vol.Required(CONF_USE_SSL): bool,
+        vol.Required(CONF_VERIFY_SSL): bool,
+    }
+)
+
+
+class HanwhaConfigFlow(ConfigFlow, domain=DOMAIN):
+    """Set up a Hanwha Vision camera or NVR from the UI."""
+
+    VERSION = 1
+
+    def __init__(self) -> None:
+        """Start with no discovery hints."""
+        self._discovered_host: str | None = None
+        self._discovered_mac: str | None = None
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the camera address and a SUNAPI user."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            try:
+                info = await self._async_probe(user_input)
+            except SunapiAccountLocked:
+                errors["base"] = "account_locked"
+            except SunapiAuthError:
+                errors["base"] = "invalid_auth"
+            except SunapiConnectionError:
+                errors["base"] = "cannot_connect"
+            except SunapiError:
+                errors["base"] = "unknown"
+            else:
+                if not info.unique_id:
+                    errors["base"] = "no_identifier"
+                else:
+                    await self.async_set_unique_id(info.unique_id)
+                    self._abort_if_unique_id_configured()
+                    mac = _normalise_mac(info.mac_address) or self._discovered_mac
+                    return self.async_create_entry(
+                        title=info.device_name or info.model or user_input[CONF_HOST],
+                        data={
+                            CONF_HOST: user_input[CONF_HOST].strip(),
+                            CONF_PORT: int(user_input[CONF_PORT]),
+                            CONF_USERNAME: user_input[CONF_USERNAME],
+                            CONF_PASSWORD: user_input[CONF_PASSWORD],
+                            CONF_USE_SSL: bool(user_input[CONF_USE_SSL]),
+                            CONF_VERIFY_SSL: bool(user_input[CONF_VERIFY_SSL]),
+                            CONF_MAC: mac,
+                        },
+                    )
+        suggested = {
+            CONF_HOST: self._discovered_host or "",
+            CONF_PORT: DEFAULT_PORT,
+            CONF_USE_SSL: False,
+            CONF_VERIFY_SSL: True,
+        }
+        return self.async_show_form(
+            step_id="user",
+            data_schema=self.add_suggested_values_to_schema(_USER_SCHEMA, suggested),
+            errors=errors,
+        )
+
+    async def async_step_dhcp(self, discovery_info: Any) -> ConfigFlowResult:
+        """Offer setup when a Hanwha OUI appears on the LAN.
+
+        An entry that already has this MAC gets its host updated. The flow
+        does not send anything to the camera until the user submits credentials.
+        """
+        mac = _normalise_mac(discovery_info.macaddress)
+        host = discovery_info.ip
+        if mac:
+            for entry in self._async_current_entries(include_ignore=False):
+                entry_mac = _normalise_mac(entry.data.get(CONF_MAC))
+                if entry_mac != mac:
+                    continue
+                if entry.data.get(CONF_HOST) != host:
+                    self.hass.config_entries.async_update_entry(
+                        entry, data={**entry.data, CONF_HOST: host}
+                    )
+                return self.async_abort(reason="already_configured")
+        self._discovered_host = host
+        self._discovered_mac = mac
+        return await self.async_step_user()
+
+    async def async_step_reauth(
+        self, entry_data: dict[str, Any]
+    ) -> ConfigFlowResult:
+        """Start reauthentication after a rejected or blocked login."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for a username and password. The host is unchanged."""
+        errors: dict[str, str] = {}
+        entry = self._get_reauth_entry()
+        if user_input is not None:
+            candidate = {
+                **entry.data,
+                CONF_USERNAME: user_input[CONF_USERNAME],
+                CONF_PASSWORD: user_input[CONF_PASSWORD],
+            }
+            try:
+                info = await self._async_probe(candidate)
+            except SunapiAccountLocked:
+                errors["base"] = "account_locked"
+            except SunapiAuthError:
+                errors["base"] = "invalid_auth"
+            except SunapiConnectionError:
+                errors["base"] = "cannot_connect"
+            except SunapiError:
+                errors["base"] = "unknown"
+            else:
+                if info.unique_id:
+                    await self.async_set_unique_id(info.unique_id)
+                    self._abort_if_unique_id_mismatch(reason="unique_id_mismatch")
+                return self.async_update_reload_and_abort(
+                    entry,
+                    data_updates={
+                        CONF_USERNAME: user_input[CONF_USERNAME],
+                        CONF_PASSWORD: user_input[CONF_PASSWORD],
+                    },
+                )
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema(
+                    {
+                        vol.Required(CONF_USERNAME): str,
+                        vol.Required(CONF_PASSWORD): str,
+                    }
+                ),
+                {CONF_USERNAME: entry.data.get(CONF_USERNAME, "")},
+            ),
+            errors=errors,
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Update the address or credentials of an existing entry."""
+        errors: dict[str, str] = {}
+        entry = self._get_reconfigure_entry()
+        if user_input is not None:
+            password = user_input[CONF_PASSWORD] or entry.data[CONF_PASSWORD]
+            candidate = {
+                CONF_HOST: user_input[CONF_HOST].strip(),
+                CONF_PORT: int(user_input[CONF_PORT]),
+                CONF_USERNAME: user_input[CONF_USERNAME],
+                CONF_PASSWORD: password,
+                CONF_USE_SSL: bool(user_input[CONF_USE_SSL]),
+                CONF_VERIFY_SSL: bool(user_input[CONF_VERIFY_SSL]),
+            }
+            try:
+                info = await self._async_probe(candidate)
+            except SunapiAccountLocked:
+                errors["base"] = "account_locked"
+            except SunapiAuthError:
+                errors["base"] = "invalid_auth"
+            except SunapiConnectionError:
+                errors["base"] = "cannot_connect"
+            except SunapiError:
+                errors["base"] = "unknown"
+            else:
+                if not info.unique_id:
+                    errors["base"] = "no_identifier"
+                else:
+                    await self.async_set_unique_id(info.unique_id)
+                    self._abort_if_unique_id_mismatch(reason="unique_id_mismatch")
+                    mac = _normalise_mac(info.mac_address) or entry.data.get(CONF_MAC)
+                    return self.async_update_reload_and_abort(
+                        entry,
+                        data_updates={**candidate, CONF_MAC: mac},
+                    )
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                _USER_SCHEMA,
+                {
+                    CONF_HOST: entry.data[CONF_HOST],
+                    CONF_PORT: entry.data[CONF_PORT],
+                    CONF_USERNAME: entry.data[CONF_USERNAME],
+                    CONF_PASSWORD: "",
+                    CONF_USE_SSL: entry.data.get(CONF_USE_SSL, False),
+                    CONF_VERIFY_SSL: entry.data.get(CONF_VERIFY_SSL, True),
+                },
+            ),
+            errors=errors,
+        )
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry) -> HanwhaOptionsFlow:
+        """Return the options flow."""
+        return HanwhaOptionsFlow()
+
+    async def _async_probe(self, data: dict[str, Any]) -> DeviceInfo:
+        client = SunapiClient(
+            data[CONF_HOST].strip(),
+            port=int(data[CONF_PORT]),
+            username=data[CONF_USERNAME],
+            password=data[CONF_PASSWORD],
+            use_ssl=bool(data.get(CONF_USE_SSL, False)),
+            verify_ssl=bool(data.get(CONF_VERIFY_SSL, True)),
+        )
+        try:
+            await client.open()
+            return await client.get_device_info()
+        finally:
+            await client.close()
+
+
+class HanwhaOptionsFlow(OptionsFlow):
+    """Choose the sub stream and diagnostic sensors."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show the options form."""
+        if user_input is not None:
+            return self.async_create_entry(title="", data=user_input)
+        options = self.config_entry.options
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema(
+                    {
+                        vol.Required(OPT_SUB_STREAM): bool,
+                        vol.Required(OPT_DIAGNOSTICS): bool,
+                    }
+                ),
+                {
+                    OPT_SUB_STREAM: options.get(OPT_SUB_STREAM, True),
+                    OPT_DIAGNOSTICS: options.get(OPT_DIAGNOSTICS, True),
+                },
+            ),
+        )
+
+
+def _normalise_mac(value: str | None) -> str | None:
+    if not value:
+        return None
+    formatted = format_mac(value)
+    if _MAC.match(formatted):
+        return formatted
+    return None

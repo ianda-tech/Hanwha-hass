@@ -1,0 +1,219 @@
+"""Config, reauth, reconfigure, options and DHCP flows."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+from homeassistant.config_entries import SOURCE_DHCP, SOURCE_REAUTH, SOURCE_RECONFIGURE
+from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.hanwha_vision.const import (
+    CONF_MAC,
+    CONF_USE_SSL,
+    DOMAIN,
+    OPT_DIAGNOSTICS,
+    OPT_SUB_STREAM,
+)
+from custom_components.hanwha_vision.hanwha_sunapi.errors import (
+    SunapiAccountLocked,
+    SunapiAuthError,
+    SunapiConnectionError,
+)
+
+from .common import PASSWORD, patch_sunapi
+
+pytestmark = pytest.mark.usefixtures("enable_custom_integrations")
+
+
+def _user_input(**overrides):
+    data = {
+        CONF_HOST: "192.0.2.10",
+        CONF_PORT: 80,
+        CONF_USERNAME: "ha",
+        CONF_PASSWORD: PASSWORD,
+        CONF_USE_SSL: False,
+        "verify_ssl": True,
+    }
+    data.update(overrides)
+    return data
+
+
+async def test_user_flow_creates_entry(hass: HomeAssistant, monkeypatch) -> None:
+    """A successful deviceinfo read creates one entry."""
+    patch_sunapi(monkeypatch)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "user"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], _user_input()
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Front gate"
+    assert result["result"].unique_id == "SYNTHETIC0001"
+    assert result["data"][CONF_MAC] == "e4:30:22:00:00:01"
+    await hass.async_block_till_done()
+    assert result["result"].state.name == "LOADED"
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (SunapiAuthError("no"), "invalid_auth"),
+        (SunapiAccountLocked("locked"), "account_locked"),
+        (SunapiConnectionError("down"), "cannot_connect"),
+    ],
+)
+async def test_user_flow_errors(hass: HomeAssistant, monkeypatch, error, code) -> None:
+    """Auth, lockout and connection failures stay on the form."""
+    fake = patch_sunapi(monkeypatch)
+    fake.probe_error = error
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "user"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], _user_input()
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"]["base"] == code
+    assert not hass.config_entries.async_entries(DOMAIN)
+
+
+async def test_already_configured(hass: HomeAssistant, monkeypatch) -> None:
+    """The same serial cannot be added twice."""
+    patch_sunapi(monkeypatch)
+    first = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "user"}
+    )
+    await hass.config_entries.flow.async_configure(first["flow_id"], _user_input())
+    await hass.async_block_till_done()
+    second = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "user"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        second["flow_id"], _user_input(host="192.0.2.11")
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+async def test_reauth_updates_password(hass: HomeAssistant, monkeypatch) -> None:
+    """Reauth replaces the password after a successful probe."""
+    patch_sunapi(monkeypatch)
+    created = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "user"}
+    )
+    created = await hass.config_entries.flow.async_configure(
+        created["flow_id"], _user_input()
+    )
+    await hass.async_block_till_done()
+    entry = created["result"]
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={
+            "source": SOURCE_REAUTH,
+            "entry_id": entry.entry_id,
+            "unique_id": entry.unique_id,
+        },
+        data=entry.data,
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_USERNAME: "ha", CONF_PASSWORD: "new-secret"},
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_PASSWORD] == "new-secret"
+
+
+async def test_reconfigure_keeps_blank_password(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    """A blank password on reconfigure keeps the stored one."""
+    patch_sunapi(monkeypatch)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="SYNTHETIC0001",
+        data=_user_input(),
+        title="Front gate",
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={
+            "source": SOURCE_RECONFIGURE,
+            "entry_id": entry.entry_id,
+            "unique_id": entry.unique_id,
+        },
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        _user_input(host="192.0.2.20", password=""),
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_HOST] == "192.0.2.20"
+    assert entry.data[CONF_PASSWORD] == PASSWORD
+
+
+async def test_options_flow(hass: HomeAssistant, monkeypatch) -> None:
+    """Options reload the entry with the sub stream disabled."""
+    patch_sunapi(monkeypatch)
+    entry = MockConfigEntry(
+        domain=DOMAIN, unique_id="SYNTHETIC0001", data=_user_input(), title="Front gate"
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {OPT_SUB_STREAM: False, OPT_DIAGNOSTICS: False},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert entry.options[OPT_SUB_STREAM] is False
+
+
+async def test_dhcp_updates_existing_and_discovers_new(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    """A known MAC updates the host. An unknown MAC opens the user form."""
+    patch_sunapi(monkeypatch)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="SYNTHETIC0001",
+        data={**_user_input(), CONF_MAC: "e4:30:22:00:00:01"},
+        title="Front gate",
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_DHCP},
+        data=SimpleNamespace(
+            ip="192.0.2.50", hostname="front-gate", macaddress="e43022000001"
+        ),
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data[CONF_HOST] == "192.0.2.50"
+
+    fresh = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_DHCP},
+        data=SimpleNamespace(
+            ip="192.0.2.60", hostname="other", macaddress="000918aabbcc"
+        ),
+    )
+    assert fresh["type"] is FlowResultType.FORM
+    assert fresh["step_id"] == "user"

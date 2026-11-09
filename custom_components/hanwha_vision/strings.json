@@ -1,0 +1,140 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "description": "Use a dedicated User account. A wrong password is tried once; HTTP 490 stops all further sign-in attempts.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "username": "Username",
+          "password": "Password",
+          "use_ssl": "Use HTTPS",
+          "verify_ssl": "Verify SSL certificate"
+        },
+        "data_description": {
+          "host": "IP address or hostname of the camera or NVR.",
+          "port": "HTTP port. 80 for HTTP, 443 for HTTPS.",
+          "username": "SUNAPI user. A User-level account is enough for this read-only integration.",
+          "password": "Password for that account. It is stored in the Home Assistant config entry.",
+          "use_ssl": "Connect with HTTPS instead of HTTP.",
+          "verify_ssl": "Reject self-signed certificates. Turn this off only for a camera you trust."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Sign in again",
+        "description": "The camera rejected or blocked {name}. Wait out a lockout before trying a new password. The integration will not retry on its own.",
+        "data": {
+          "username": "Username",
+          "password": "Password"
+        },
+        "data_description": {
+          "username": "SUNAPI user for this camera.",
+          "password": "New password. The previous one is replaced only after a successful read of device info."
+        }
+      },
+      "reconfigure": {
+        "description": "Update the address or account. Leave the password blank to keep the current one.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "username": "Username",
+          "password": "Password",
+          "use_ssl": "Use HTTPS",
+          "verify_ssl": "Verify SSL certificate"
+        },
+        "data_description": {
+          "host": "IP address or hostname of the camera or NVR.",
+          "port": "HTTP port. 80 for HTTP, 443 for HTTPS.",
+          "username": "SUNAPI user.",
+          "password": "Leave blank to keep the stored password.",
+          "use_ssl": "Connect with HTTPS instead of HTTP.",
+          "verify_ssl": "Reject self-signed certificates."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not connect to the camera.",
+      "invalid_auth": "The username or password was rejected. It will not be retried until you submit again.",
+      "account_locked": "The camera blocked this account (HTTP 490). Wait for the lockout to clear, then submit once. The integration will not retry.",
+      "unknown": "Unexpected response from the camera.",
+      "no_identifier": "The camera did not return a serial number or MAC address."
+    },
+    "abort": {
+      "already_configured": "This camera is already configured.",
+      "unique_id_mismatch": "These credentials belong to a different camera."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "description": "Streams and diagnostic sensors. Event monitoring stays on.",
+        "data": {
+          "enable_sub_stream": "Sub stream",
+          "enable_diagnostic_sensors": "Diagnostic device sensors"
+        },
+        "data_description": {
+          "enable_sub_stream": "Expose the lower-resolution live profile as a second camera.",
+          "enable_diagnostic_sensors": "Expose model, firmware, CGI version and Open SDK version."
+        }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "motion": { "name": "Motion" },
+      "tamper": { "name": "Tamper" },
+      "audio": { "name": "Audio" },
+      "person": { "name": "Person" },
+      "vehicle": { "name": "Vehicle" },
+      "face": { "name": "Face" },
+      "license_plate": { "name": "Licence plate" },
+      "line_crossing": { "name": "Line crossing" },
+      "intrusion": { "name": "Intrusion" },
+      "loitering": { "name": "Loitering" },
+      "enter": { "name": "Enter" },
+      "exit": { "name": "Exit" },
+      "appear": { "name": "Appear" },
+      "disappear": { "name": "Disappear" },
+      "defocus": { "name": "Defocus" },
+      "fog": { "name": "Fog" },
+      "audio_scream": { "name": "Scream" },
+      "audio_gunshot": { "name": "Gunshot" },
+      "audio_explosion": { "name": "Explosion" },
+      "audio_glass_break": { "name": "Glass break" },
+      "vehicle_bicycle": { "name": "Bicycle" },
+      "vehicle_car": { "name": "Car" },
+      "vehicle_motorcycle": { "name": "Motorcycle" },
+      "vehicle_bus": { "name": "Bus" },
+      "vehicle_truck": { "name": "Truck" },
+      "slip_and_fall": { "name": "Slip and fall" },
+      "crowd": { "name": "Crowd" },
+      "sd_fail": { "name": "SD card failure" },
+      "sd_full": { "name": "SD card full" },
+      "alarm_input": { "name": "Alarm input {number}" },
+      "alarm_output": { "name": "Alarm output {number}" },
+      "wiseai": { "name": "WiseAI" }
+    },
+    "camera": {
+      "main": { "name": "Main stream" },
+      "sub": { "name": "Sub stream" }
+    },
+    "sensor": {
+      "model": { "name": "Model" },
+      "firmware": { "name": "Firmware" },
+      "cgi_version": { "name": "CGI version" },
+      "opensdk_version": { "name": "Open SDK version" },
+      "event_stream": {
+        "name": "Event stream",
+        "state": {
+          "connected": "Connected",
+          "disconnected": "Disconnected",
+          "reauth_required": "Sign-in required"
+        }
+      },
+      "last_event": { "name": "Last event" }
+    },
+    "event": {
+      "analytics": { "name": "Analytics" }
+    }
+  }
+}

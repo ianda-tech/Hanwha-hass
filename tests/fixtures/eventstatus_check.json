@@ -1,0 +1,57 @@
+{
+  "EventStatus": [
+    {
+      "EventName": "MotionDetection",
+      "Time": "2020-04-21T14:20:59.336+00:00",
+      "Source": { "Channel": 0, "ROIID": 1 },
+      "Data": { "State": false, "Level": 0 }
+    },
+    {
+      "EventName": "Tampering",
+      "Time": "2020-04-21T14:20:59.336+00:00",
+      "Source": { "Channel": 0 },
+      "Data": { "State": false }
+    },
+    {
+      "EventName": "ObjectDetection",
+      "Time": "2020-04-21T14:20:59.336+00:00",
+      "Source": { "Channel": 0 },
+      "Data": {
+        "State": true,
+        "ObjectTypes": "Face, Vehicle",
+        "ObjectTypeDetails": "Vehicle.Types.Bicycle,Vehicle.Types.Truck",
+        "LicensePlateNumber": "ABC123"
+      }
+    },
+    {
+      "EventName": "OpenSDK",
+      "Time": "2020-04-21T14:21:00.000+00:00",
+      "Source": {
+        "Channel": 0,
+        "AppName": "WiseAI",
+        "AppID": "WiseAI",
+        "AppEvent": "LineCrossing",
+        "Type": "Event"
+      },
+      "Data": { "State": true }
+    },
+    {
+      "EventName": "AudioAnalytics.Scream",
+      "Time": "2020-04-21T14:21:01.000+00:00",
+      "Source": { "Channel": 0 },
+      "Data": { "State": false }
+    },
+    {
+      "EventName": "OpenSDK",
+      "Time": "2020-04-21T14:21:02.000+00:00",
+      "Source": {
+        "Channel": 0,
+        "AppName": "WiseAI",
+        "AppID": "WiseAI",
+        "AppEvent": "FutureAnalytic",
+        "Type": "Event"
+      },
+      "Data": { "State": true, "MysteryField": "kept" }
+    }
+  ]
+}

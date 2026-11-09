@@ -1,0 +1,29 @@
+"""Constants for the Hanwha Vision integration."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Final
+
+from homeassistant.const import Platform
+
+DOMAIN: Final = "hanwha_vision"
+MANUFACTURER: Final = "Hanwha Vision"
+
+CONF_USE_SSL: Final = "use_ssl"
+CONF_MAC: Final = "mac"
+
+OPT_SUB_STREAM: Final = "enable_sub_stream"
+OPT_DIAGNOSTICS: Final = "enable_diagnostic_sensors"
+
+DEFAULT_PORT: Final = 80
+UPDATE_INTERVAL: Final = timedelta(minutes=12)
+
+EVENT_HANWHA_VISION: Final = "hanwha_vision_event"
+
+PLATFORMS: Final = [
+    Platform.BINARY_SENSOR,
+    Platform.CAMERA,
+    Platform.EVENT,
+    Platform.SENSOR,
+]
