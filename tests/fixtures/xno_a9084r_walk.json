@@ -1,0 +1,135 @@
+{
+  "note": "Reconstructed SchemaBased events from a redacted hanwha_vision_event capture on an XNO-A9084R (firmware 26.04.01_20261013_R801, CGI 2.6.8, Open SDK 25.02.25) on 9 Nov 2026. One sample of each WiseAI name from that walk, plus the native events that already mapped. Repeated motion pulses are omitted. Entry ids are not included.",
+  "EventStatus": [
+    {
+      "EventName": "OpenSDK.WiseAI.LineCrossing",
+      "Time": "2026-11-09T10:41:22.413+00:00",
+      "Source": {
+        "Channel": 0,
+        "AppEvent": "LineCrossing",
+        "AppID": "WiseAI",
+        "AppName": "WiseAI",
+        "RuleIndex": 4,
+        "RuleName": "FrontYard",
+        "Type": "Event"
+      },
+      "Data": {"State": true, "Action": "Right", "ObjectId": "6496"}
+    },
+    {
+      "EventName": "OpenSDK.WiseAI.IvaArea",
+      "Time": "2026-11-09T10:41:17.980+00:00",
+      "Source": {
+        "Channel": 0,
+        "AppEvent": "IvaArea",
+        "AppID": "WiseAI",
+        "AppName": "WiseAI",
+        "RuleIndex": 1,
+        "RuleName": "name1",
+        "Type": "Event"
+      },
+      "Data": {"State": true, "Action": "Intrusion", "ObjectId": "6496"}
+    },
+    {
+      "EventName": "OpenSDK.WiseAI.MotionDetectionArea",
+      "Time": "2026-11-09T10:40:29.147+00:00",
+      "Source": {
+        "Channel": 0,
+        "AppEvent": "MotionDetectionArea",
+        "AppID": "WiseAI",
+        "AppName": "WiseAI",
+        "RuleIndex": 1,
+        "RuleName": "Motion",
+        "Type": "Event"
+      },
+      "Data": {"State": true, "Level": 56}
+    },
+    {
+      "EventName": "OpenSDK.WiseAI.ObjectDetection",
+      "Time": "2026-11-09T10:30:41.933+00:00",
+      "Source": {
+        "Channel": 0,
+        "AppEvent": "ObjectDetection",
+        "AppID": "WiseAI",
+        "AppName": "WiseAI",
+        "RuleIndex": 1,
+        "RuleName": "ObjectDetectionRule-0",
+        "Type": "Event"
+      },
+      "Data": {"State": true, "ClassTypes": "Vehicle Vehicle.Car"}
+    },
+    {
+      "EventName": "OpenSDK.WiseAI.ObjectCounting",
+      "Time": "2026-11-09T07:40:16.113+00:00",
+      "Source": {
+        "Channel": 0,
+        "AppEvent": "ObjectCounting",
+        "AppID": "WiseAI",
+        "AppName": "WiseAI",
+        "CountingRuleIndex": 1,
+        "RuleIndex": 2,
+        "RuleName": "South",
+        "Type": "Event"
+      },
+      "Data": {
+        "Count": 0,
+        "Direction": "OUT",
+        "ObjectType": "Person",
+        "ReportType": "Punctual"
+      }
+    },
+    {
+      "EventName": "OpenSDK.WiseAI.TailgatingDetection",
+      "Time": "2026-11-09T04:59:08.597+00:00",
+      "Source": {
+        "Channel": 0,
+        "AppEvent": "TailgatingDetection",
+        "AppID": "WiseAI",
+        "AppName": "WiseAI",
+        "RuleIndex": 1,
+        "RuleName": "name1",
+        "Type": "Event"
+      },
+      "Data": {"State": false, "ObjectId": ""}
+    },
+    {
+      "EventName": "OpenSDK.WiseAI.MaskDetection",
+      "Time": "2026-11-09T01:21:45.348+00:00",
+      "Source": {
+        "Channel": 0,
+        "AppEvent": "MaskDetection",
+        "AppID": "WiseAI",
+        "AppName": "WiseAI",
+        "RuleIndex": 1,
+        "RuleName": "MaskDetectionRule-1",
+        "Type": "Event"
+      },
+      "Data": {"State": false, "ObjectId": ""}
+    },
+    {
+      "EventName": "OpenSDK.WiseAI.SocialDistancingViolation",
+      "Time": "2026-11-08T21:17:53.304+00:00",
+      "Source": {
+        "Channel": 0,
+        "AppEvent": "SocialDistancingViolation",
+        "AppID": "WiseAI",
+        "AppName": "WiseAI",
+        "RuleIndex": 1,
+        "RuleName": "SocialDistancingViolationRule-1",
+        "Type": "Event"
+      },
+      "Data": {"State": false, "ObjectId": ""}
+    },
+    {
+      "EventName": "MotionDetection",
+      "Time": "2026-11-09T10:40:29.147+00:00",
+      "Source": {"Channel": 0, "ROIID": 1},
+      "Data": {"State": true, "Level": 56}
+    },
+    {
+      "EventName": "AlarmInput",
+      "Time": "2026-11-09T01:02:28.677+00:00",
+      "Source": {"Channel": 0, "SourceID": 1},
+      "Data": {"State": false}
+    }
+  ]
+}

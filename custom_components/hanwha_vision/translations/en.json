@@ -1,0 +1,502 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "description": "Use a dedicated User account. A wrong password is tried once; HTTP 490 stops all further sign-in attempts.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "username": "Username",
+          "password": "Password",
+          "use_ssl": "Use HTTPS",
+          "verify_ssl": "Verify SSL certificate"
+        },
+        "data_description": {
+          "host": "IP address or hostname of the camera or NVR.",
+          "port": "HTTP port. 80 for HTTP, 443 for HTTPS.",
+          "username": "SUNAPI user. A User-level account is enough for this read-only integration.",
+          "password": "Password for that account. It is stored in the Home Assistant config entry.",
+          "use_ssl": "Connect with HTTPS instead of HTTP.",
+          "verify_ssl": "Reject self-signed certificates. Turn this off only for a camera you trust."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Sign in again",
+        "description": "The camera rejected or blocked {name}. Wait out a lockout before trying a new password. The integration will not retry on its own.",
+        "data": {
+          "username": "Username",
+          "password": "Password"
+        },
+        "data_description": {
+          "username": "SUNAPI user for this camera.",
+          "password": "New password. The previous one is replaced only after a successful read of device info."
+        }
+      },
+      "reconfigure": {
+        "description": "Update the address or account. Leave the password blank to keep the current one.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "username": "Username",
+          "password": "Password",
+          "use_ssl": "Use HTTPS",
+          "verify_ssl": "Verify SSL certificate"
+        },
+        "data_description": {
+          "host": "IP address or hostname of the camera or NVR.",
+          "port": "HTTP port. 80 for HTTP, 443 for HTTPS.",
+          "username": "SUNAPI user.",
+          "password": "Leave blank to keep the stored password.",
+          "use_ssl": "Connect with HTTPS instead of HTTP.",
+          "verify_ssl": "Reject self-signed certificates."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not connect to the camera.",
+      "invalid_auth": "The username or password was rejected. It will not be retried until you submit again.",
+      "account_locked": "The camera blocked this account (HTTP 490). Wait for the lockout to clear, then submit once. The integration will not retry.",
+      "unknown": "Unexpected response from the camera.",
+      "no_identifier": "The camera did not return a serial number or MAC address."
+    },
+    "abort": {
+      "already_configured": "This camera is already configured.",
+      "unique_id_mismatch": "These credentials belong to a different camera."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "description": "Streams and diagnostic sensors. Event monitoring stays on.",
+        "data": {
+          "enable_sub_stream": "Sub stream",
+          "enable_diagnostic_sensors": "Diagnostic device sensors",
+          "allow_configuration_changes": "Allow configuration changes",
+          "ai_auto_off_seconds": "Detection auto-off"
+        },
+        "data_description": {
+          "enable_sub_stream": "Expose the lower-resolution live profile as a second camera.",
+          "enable_diagnostic_sensors": "Expose model, firmware, CGI version and Open SDK version.",
+          "allow_configuration_changes": "Show day/night, image, and stream profile controls. New installs leave this off. Changes are sent one at a time and read back.",
+          "ai_auto_off_seconds": "Seconds a person, face, plate or vehicle detection stays on after the last report. Those events often never send a clear. 0 keeps the last report. Motion, lines and intrusion still follow the camera."
+        }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "motion": {
+        "name": "Any motion"
+      },
+      "tamper": {
+        "name": "Tamper"
+      },
+      "audio": {
+        "name": "Audio"
+      },
+      "person": {
+        "name": "Any person"
+      },
+      "vehicle": {
+        "name": "Any vehicle"
+      },
+      "face": {
+        "name": "Any face"
+      },
+      "license_plate": {
+        "name": "Any licence plate"
+      },
+      "line_crossing": {
+        "name": "Any line crossing"
+      },
+      "tailgating": {
+        "name": "Any tailgating"
+      },
+      "intrusion": {
+        "name": "Any intrusion"
+      },
+      "loitering": {
+        "name": "Any loitering"
+      },
+      "enter": {
+        "name": "Any enter"
+      },
+      "exit": {
+        "name": "Any exit"
+      },
+      "appear": {
+        "name": "Any appear"
+      },
+      "disappear": {
+        "name": "Any disappear"
+      },
+      "defocus": {
+        "name": "Defocus"
+      },
+      "fog": {
+        "name": "Fog"
+      },
+      "audio_scream": {
+        "name": "Scream"
+      },
+      "audio_gunshot": {
+        "name": "Gunshot"
+      },
+      "audio_explosion": {
+        "name": "Explosion"
+      },
+      "audio_glass_break": {
+        "name": "Glass break"
+      },
+      "vehicle_bicycle": {
+        "name": "Any bicycle"
+      },
+      "vehicle_car": {
+        "name": "Any car"
+      },
+      "vehicle_motorcycle": {
+        "name": "Any motorcycle"
+      },
+      "vehicle_bus": {
+        "name": "Any bus"
+      },
+      "vehicle_truck": {
+        "name": "Any truck"
+      },
+      "slip_and_fall": {
+        "name": "Slip and fall"
+      },
+      "crowd": {
+        "name": "Crowd"
+      },
+      "social_distancing": {
+        "name": "Social distancing"
+      },
+      "mask": {
+        "name": "Mask"
+      },
+      "sd_fail": {
+        "name": "SD card failure"
+      },
+      "sd_full": {
+        "name": "SD card full"
+      },
+      "alarm_input": {
+        "name": "Alarm input {number}"
+      },
+      "alarm_output": {
+        "name": "Alarm output {number}"
+      },
+      "wiseai": {
+        "name": "WiseAI"
+      }
+    },
+    "camera": {
+      "main": {
+        "name": "Main stream"
+      },
+      "sub": {
+        "name": "Sub stream"
+      }
+    },
+    "sensor": {
+      "model": {
+        "name": "Model"
+      },
+      "firmware": {
+        "name": "Firmware"
+      },
+      "cgi_version": {
+        "name": "CGI version"
+      },
+      "opensdk_version": {
+        "name": "Open SDK version"
+      },
+      "event_stream": {
+        "name": "Event stream",
+        "state": {
+          "connected": "Connected",
+          "disconnected": "Disconnected",
+          "reauth_required": "Sign-in required"
+        }
+      },
+      "last_event": {
+        "name": "Last event"
+      }
+    },
+    "select": {
+      "exposure_mode": {
+        "name": "Exposure mode"
+      },
+      "agc_mode": {
+        "name": "Gain"
+      },
+      "iris": {
+        "name": "Iris"
+      },
+      "day_night": {
+        "name": "Day/night mode",
+        "state": {
+          "Auto": "Auto",
+          "Color": "Colour",
+          "BW": "Black and white"
+        }
+      },
+      "compensation": {
+        "name": "Backlight compensation"
+      },
+      "wdr_mode": {
+        "name": "WDR"
+      },
+      "ir_mode": {
+        "name": "IR illuminator"
+      },
+      "defog_mode": {
+        "name": "Defog"
+      },
+      "dnr_mode": {
+        "name": "Noise reduction"
+      },
+      "profile_codec": {
+        "name": "{role} codec"
+      },
+      "profile_resolution": {
+        "name": "{role} resolution"
+      },
+      "profile_bitrate_control": {
+        "name": "{role} bitrate control"
+      },
+      "profile_wisestream": {
+        "name": "{role} WiseStream"
+      },
+      "wisestream": {
+        "name": "WiseStream"
+      },
+      "agc_level": {
+        "name": "Gain level"
+      },
+      "shutter": {
+        "name": "Shutter"
+      },
+      "wdr_level": {
+        "name": "WDR level"
+      },
+      "brightness": {
+        "name": "Brightness"
+      },
+      "contrast": {
+        "name": "Contrast"
+      },
+      "sharpness": {
+        "name": "Sharpness"
+      },
+      "saturation": {
+        "name": "Saturation"
+      },
+      "defog_level": {
+        "name": "Defog level"
+      },
+      "dnr_level": {
+        "name": "Noise reduction level"
+      },
+      "flip": {
+        "name": "Flip horizontally"
+      },
+      "mirror": {
+        "name": "Mirror vertically"
+      },
+      "profile_frame_rate": {
+        "name": "{role} frame rate"
+      },
+      "profile_bitrate": {
+        "name": "{role} bitrate"
+      },
+      "profile_gop": {
+        "name": "{role} GOP length"
+      }
+    },
+    "number": {
+      "wdr_level": {
+        "name": "WDR level"
+      },
+      "agc_level": {
+        "name": "Gain level"
+      },
+      "shutter": {
+        "name": "Shutter"
+      },
+      "brightness": {
+        "name": "Brightness"
+      },
+      "contrast": {
+        "name": "Contrast"
+      },
+      "sharpness": {
+        "name": "Sharpness"
+      },
+      "saturation": {
+        "name": "Saturation"
+      },
+      "defog_level": {
+        "name": "Defog level"
+      },
+      "dnr_level": {
+        "name": "Noise reduction level"
+      },
+      "profile_frame_rate": {
+        "name": "{role} frame rate"
+      },
+      "profile_bitrate": {
+        "name": "{role} bitrate"
+      },
+      "profile_gop": {
+        "name": "{role} GOP length"
+      },
+      "day_night": {
+        "name": "Day/night mode"
+      },
+      "exposure_mode": {
+        "name": "Exposure mode"
+      },
+      "agc_mode": {
+        "name": "Gain"
+      },
+      "iris": {
+        "name": "Iris"
+      },
+      "compensation": {
+        "name": "Backlight compensation"
+      },
+      "wdr_mode": {
+        "name": "WDR"
+      },
+      "ir_mode": {
+        "name": "IR illuminator"
+      },
+      "defog_mode": {
+        "name": "Defog"
+      },
+      "dnr_mode": {
+        "name": "Noise reduction"
+      },
+      "flip": {
+        "name": "Flip horizontally"
+      },
+      "mirror": {
+        "name": "Mirror vertically"
+      },
+      "profile_codec": {
+        "name": "{role} codec"
+      },
+      "profile_resolution": {
+        "name": "{role} resolution"
+      },
+      "profile_bitrate_control": {
+        "name": "{role} bitrate control"
+      },
+      "profile_wisestream": {
+        "name": "{role} WiseStream"
+      },
+      "wisestream": {
+        "name": "WiseStream"
+      }
+    },
+    "switch": {
+      "flip": {
+        "name": "Flip horizontally"
+      },
+      "mirror": {
+        "name": "Mirror vertically"
+      },
+      "wdr_mode": {
+        "name": "WDR"
+      },
+      "defog_mode": {
+        "name": "Defog"
+      },
+      "ir_mode": {
+        "name": "IR illuminator"
+      },
+      "day_night": {
+        "name": "Day/night mode"
+      },
+      "exposure_mode": {
+        "name": "Exposure mode"
+      },
+      "agc_mode": {
+        "name": "Gain"
+      },
+      "agc_level": {
+        "name": "Gain level"
+      },
+      "shutter": {
+        "name": "Shutter"
+      },
+      "iris": {
+        "name": "Iris"
+      },
+      "compensation": {
+        "name": "Backlight compensation"
+      },
+      "wdr_level": {
+        "name": "WDR level"
+      },
+      "brightness": {
+        "name": "Brightness"
+      },
+      "contrast": {
+        "name": "Contrast"
+      },
+      "sharpness": {
+        "name": "Sharpness"
+      },
+      "saturation": {
+        "name": "Saturation"
+      },
+      "defog_level": {
+        "name": "Defog level"
+      },
+      "dnr_mode": {
+        "name": "Noise reduction"
+      },
+      "dnr_level": {
+        "name": "Noise reduction level"
+      },
+      "profile_codec": {
+        "name": "{role} codec"
+      },
+      "profile_resolution": {
+        "name": "{role} resolution"
+      },
+      "profile_frame_rate": {
+        "name": "{role} frame rate"
+      },
+      "profile_bitrate": {
+        "name": "{role} bitrate"
+      },
+      "profile_bitrate_control": {
+        "name": "{role} bitrate control"
+      },
+      "profile_gop": {
+        "name": "{role} GOP length"
+      },
+      "profile_wisestream": {
+        "name": "{role} WiseStream"
+      },
+      "wisestream": {
+        "name": "WiseStream"
+      }
+    },
+    "event": {
+      "analytics": {
+        "name": "Analytics"
+      }
+    }
+  },
+  "issues": {
+    "no_camera_controls": {
+      "title": "Camera controls were not created",
+      "description": "Allow configuration changes is on, but {model} did not return image or video-profile settings this integration can use. Diagnostics shows profile_count, capability_count and view_keys. The account may not be allowed to read attributes.cgi, or the response did not include ranges."
+    }
+  }
+}

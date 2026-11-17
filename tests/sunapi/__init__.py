@@ -1,0 +1,1 @@
+"""SUNAPI client tests."""

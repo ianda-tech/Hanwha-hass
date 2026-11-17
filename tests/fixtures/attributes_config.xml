@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<attributes>
+  <image>
+    <camera>
+      <set>
+        <parameter name="DayNightMode">
+          <dataType>Enum</dataType>
+          <enumeration>
+            <item>Auto</item>
+            <item>Color</item>
+            <item>BW</item>
+          </enumeration>
+        </parameter>
+        <parameter name="CompensationMode">
+          <enumeration>
+            <item>Off</item>
+            <item>BLC</item>
+            <item>HLC</item>
+            <item>WDR</item>
+          </enumeration>
+        </parameter>
+        <parameter name="WDRLevel">
+          <dataType>Integer</dataType>
+          <minimum>1</minimum>
+          <maximum>5</maximum>
+        </parameter>
+        <parameter name="Brightness">
+          <minimum>1</minimum>
+          <maximum>100</maximum>
+        </parameter>
+        <parameter name="Contrast">
+          <minimum>1</minimum>
+          <maximum>100</maximum>
+        </parameter>
+        <parameter name="Sharpness">
+          <minimum>1</minimum>
+          <maximum>32</maximum>
+        </parameter>
+        <parameter name="Saturation">
+          <minimum>1</minimum>
+          <maximum>100</maximum>
+        </parameter>
+      </set>
+    </camera>
+    <irled>
+      <set>
+        <parameter name="Mode">
+          <enumeration>
+            <item>Off</item>
+            <item>On</item>
+            <item>Auto</item>
+          </enumeration>
+        </parameter>
+      </set>
+    </irled>
+    <defog>
+      <set>
+        <parameter name="Mode">
+          <enumeration>
+            <item>Off</item>
+            <item>Auto</item>
+            <item>Manual</item>
+          </enumeration>
+        </parameter>
+        <parameter name="Level">
+          <minimum>1</minimum>
+          <maximum>10</maximum>
+        </parameter>
+      </set>
+    </defog>
+    <flip>
+      <set>
+        <parameter name="HorizontalFlip">
+          <enumeration>
+            <item>True</item>
+            <item>False</item>
+          </enumeration>
+        </parameter>
+        <parameter name="VerticalFlip">
+          <enumeration>
+            <item>True</item>
+            <item>False</item>
+          </enumeration>
+        </parameter>
+      </set>
+    </flip>
+    <imageenhancements>
+      <set>
+        <parameter name="DNRMode">
+          <enumeration>
+            <item>Off</item>
+            <item>Auto</item>
+            <item>Manual</item>
+          </enumeration>
+        </parameter>
+        <parameter name="DNRLevel">
+          <minimum>1</minimum>
+          <maximum>32</maximum>
+        </parameter>
+      </set>
+    </imageenhancements>
+  </image>
+  <media>
+    <videoprofile>
+      <update>
+        <parameter name="EncodingType">
+          <enumeration>
+            <item>H264</item>
+            <item>H265</item>
+          </enumeration>
+        </parameter>
+        <parameter name="Resolution">
+          <enumeration>
+            <item>3840x2160</item>
+            <item>1920x1080</item>
+            <item>640x360</item>
+          </enumeration>
+        </parameter>
+        <parameter name="FrameRate">
+          <minimum>1</minimum>
+          <maximum>30</maximum>
+        </parameter>
+        <parameter name="Bitrate">
+          <minimum>256</minimum>
+          <maximum>20480</maximum>
+        </parameter>
+        <parameter name="BitrateControlType">
+          <enumeration>
+            <item>CBR</item>
+            <item>VBR</item>
+          </enumeration>
+        </parameter>
+        <parameter name="GOVLength">
+          <minimum>1</minimum>
+          <maximum>120</maximum>
+        </parameter>
+      </update>
+      <H265>
+        <parameter name="WiseStream">
+          <enumeration>
+            <item>Off</item>
+            <item>Low</item>
+            <item>Medium</item>
+            <item>High</item>
+          </enumeration>
+        </parameter>
+      </H265>
+    </videoprofile>
+    <wisestream>
+      <set>
+        <parameter name="Mode">
+          <enumeration>
+            <item>Off</item>
+            <item>Low</item>
+            <item>Medium</item>
+            <item>High</item>
+          </enumeration>
+        </parameter>
+      </set>
+    </wisestream>
+  </media>
+</attributes>

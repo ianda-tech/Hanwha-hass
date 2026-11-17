@@ -1,0 +1,7 @@
+{
+  "Channel": {
+    "0": {
+      "ObjectTypes": "Person,Vehicle,Face,LicensePlate"
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "Response": "Fail",
+  "Error": {
+    "Code": 490,
+    "Details": "AccountBlocked"
+  }
+}

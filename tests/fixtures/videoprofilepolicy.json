@@ -1,0 +1,11 @@
+{
+  "Channel": {
+    "0": {
+      "DefaultProfile": "2",
+      "RecordProfile": "2",
+      "EventProfile": "2",
+      "LiveProfile": "3",
+      "NetworkProfile": "3"
+    }
+  }
+}

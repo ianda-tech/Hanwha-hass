@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<attributes>
+  <Media>
+    <Support>
+      <Stream.TCP>True</Stream.TCP>
+    </Support>
+  </Media>
+  <System>
+    <Support>
+      <OpenSDK>True</OpenSDK>
+    </Support>
+  </System>
+  <Network>
+    <Support>
+      <MQTT>True</MQTT>
+    </Support>
+  </Network>
+  <IO>
+    <Limit>
+      <MaxAlarmInput>1</MaxAlarmInput>
+      <MaxAlarmOutput>1</MaxAlarmOutput>
+    </Limit>
+  </IO>
+</attributes>

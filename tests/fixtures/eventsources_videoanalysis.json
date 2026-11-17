@@ -1,0 +1,12 @@
+{
+  "Channel": {
+    "0": {
+      "Line": {
+        "1": { "Name": "Driveway", "Mode": "Passing" }
+      },
+      "DefinedArea": {
+        "1": { "Name": "Front garden", "Mode": "Intrusion" }
+      }
+    }
+  }
+}

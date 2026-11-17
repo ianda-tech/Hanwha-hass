@@ -1,0 +1,2 @@
+AlarmOutput.1.IdleState=NormallyOpen
+AlarmOutput.1.ManualDuration=Always

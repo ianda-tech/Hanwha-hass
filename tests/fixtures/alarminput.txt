@@ -1,0 +1,2 @@
+AlarmInput.1.Enable=True
+AlarmInput.1.State=Off

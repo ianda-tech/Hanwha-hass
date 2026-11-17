@@ -1,0 +1,12 @@
+Timestamp=2020-04-21T14:22:00.000+00:00
+Channel.0.MotionDetection=True
+Channel.0.MotionDetection.RegionID.1=True
+Channel.0.MotionDetection.Level=12
+Channel.0.Tampering=False
+Channel.0.VideoAnalytics.Passing=True
+Channel.0.VideoAnalytics.Passing.LineID.2=True
+Channel.0.ObjectDetection.Person=True
+Channel.0.AudioDetection=False
+Channel.0.AlarmInput.1=True
+SystemEvent.SDFail=False
+ChangedConfigURI=False

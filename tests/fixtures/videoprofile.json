@@ -1,0 +1,29 @@
+{
+  "Channel": {
+    "0": {
+      "Profile": {
+        "1": {
+          "Name": "1080p-H264",
+          "EncodingType": "H264",
+          "Resolution": "1920x1080",
+          "FrameRate": "25",
+          "Bitrate": "4096"
+        },
+        "2": {
+          "Name": "4K-H265",
+          "EncodingType": "H265",
+          "Resolution": "3840x2160",
+          "FrameRate": "20",
+          "Bitrate": "8192"
+        },
+        "3": {
+          "Name": "Sub-H264",
+          "EncodingType": "H264",
+          "Resolution": "640x360",
+          "FrameRate": "10",
+          "Bitrate": "512"
+        }
+      }
+    }
+  }
+}

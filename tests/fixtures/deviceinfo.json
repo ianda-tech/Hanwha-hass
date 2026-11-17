@@ -1,0 +1,11 @@
+{
+  "Model": "XNO-A9084R",
+  "SerialNumber": "SYNTHETIC0001",
+  "FirmwareVersion": "2.22.00",
+  "DeviceType": "NWC",
+  "ConnectedMACAddress": "E4:30:22:00:00:01",
+  "CGIVersion": "2.6.8",
+  "ONVIFVersion": "23.12",
+  "OpenSDKVersion": "5.01.00",
+  "DeviceName": "Front gate"
+}
