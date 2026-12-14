@@ -26,8 +26,12 @@ class HanwhaConfigEntity(CoordinatorEntity[HanwhaCoordinator]):
     _attr_entity_category = EntityCategory.CONFIG
     _attr_has_entity_name = True
 
-    def __init__(self, entry: HanwhaConfigEntry, control: PreparedControl) -> None:
-        super().__init__(entry.runtime_data.coordinator)
+    def __init__(
+        self, entry: HanwhaConfigEntry, control: PreparedControl, binding=None
+    ) -> None:
+        runtime = binding or entry.runtime_data
+        super().__init__(runtime.coordinator)
+        self._client = runtime.client
         self._entry = entry
         self._control = control
         snapshot = self.coordinator.data

@@ -153,6 +153,7 @@ class HanwhaEvent:
     occurred_at: datetime | None = None
     attributes: dict[str, Any] = field(default_factory=dict)
     snapshot: bool = False
+    pulse: bool = False
 
     @property
     def dedupe_key(self) -> tuple[Any, ...]:

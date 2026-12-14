@@ -1,0 +1,194 @@
+"""One Wave camera that can also speak SUNAPI when the camera is reachable."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import AsyncIterator
+from dataclasses import replace
+from typing import Any
+from urllib.parse import urlparse
+
+from ..hanwha_sunapi.client import SunapiClient
+from ..hanwha_sunapi.errors import (
+    SunapiAccountLocked,
+    SunapiAuthError,
+    SunapiError,
+)
+from ..hanwha_sunapi.fallback import fallback_capabilities
+from ..hanwha_sunapi.models import DeviceInfo, DeviceSnapshot, StreamEndpoint
+from .client import WaveDevice, WaveServer
+from .events import events_from_wave_records
+from .settings import advanced_to_capabilities
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class WaveCameraClient:
+    """SUNAPI-shaped client for one camera behind Wave."""
+
+    def __init__(
+        self,
+        wave: WaveServer,
+        device: WaveDevice,
+        sunapi: SunapiClient | None,
+    ) -> None:
+        self.wave = wave
+        self.device = device
+        self.sunapi = sunapi
+        self.host = device.host or wave.host
+        self.collection_warnings: list[str] = []
+        self.attributes_report: list[dict[str, Any]] = []
+        self.parsed_attributes: dict = {}
+        self.parsed_attribute_flags: dict[str, str] = {}
+
+    @property
+    def auth_blocked(self) -> bool:
+        return bool(self.sunapi and self.sunapi.auth_blocked)
+
+    async def close(self) -> None:
+        if self.sunapi is not None:
+            await self.sunapi.close()
+
+    async def collect_snapshot(self) -> DeviceSnapshot:
+        """Prefer the camera's own SUNAPI snapshot, with Wave streams."""
+        if self.sunapi is not None:
+            snapshot = await self.sunapi.collect_snapshot()
+            self.collection_warnings = list(self.sunapi.collection_warnings)
+            self.attributes_report = list(self.sunapi.attributes_report)
+            return replace(
+                snapshot,
+                device=replace(
+                    snapshot.device,
+                    device_name=snapshot.device.device_name or self.device.name,
+                ),
+                streams=_wave_streams(self.wave, self.device),
+            )
+        views, capabilities = {}, {}
+        try:
+            document = await self.wave.advanced(self.device.device_id)
+        except (ConnectionError, TimeoutError):
+            document = None
+        if document:
+            views, capabilities = advanced_to_capabilities(document)
+        if not capabilities and views:
+            capabilities = fallback_capabilities(views)
+            source = "fallback"
+        else:
+            source = "attributes" if capabilities else "wave"
+        if not capabilities:
+            self.collection_warnings.append(
+                "Wave did not return image ranges for this camera"
+            )
+        return DeviceSnapshot(
+            device=DeviceInfo(
+                model=self.device.model,
+                mac_address=self.device.mac,
+                device_name=self.device.name,
+                device_type="Camera",
+                serial_number=self.device.device_id,
+            ),
+            streams=_wave_streams(self.wave, self.device),
+            views=views,
+            capabilities=capabilities,
+            capability_source=source,
+        )
+
+    async def check_events(self) -> list:
+        if self.sunapi is not None:
+            return await self.sunapi.check_events()
+        return []
+
+    async def iter_events(self) -> AsyncIterator:
+        if self.sunapi is not None:
+            async for event in self.sunapi.iter_events():
+                yield event
+            return
+        async for record in self.wave.iter_device_events(self.device.device_id):
+            for event in events_from_wave_records([record]):
+                yield event
+
+    async def get_snapshot(self, channel: int, profile: int | None = None) -> bytes:
+        if self.sunapi is not None:
+            try:
+                return await self.sunapi.get_snapshot(channel, profile)
+            except SunapiError:
+                pass
+        return await self.wave.thumbnail(self.device.device_id)
+
+    async def apply_setting(
+        self,
+        cgi: str,
+        submenu: str,
+        action: str,
+        params: dict[str, Any],
+        **kwargs: Any,
+    ) -> dict[str, str]:
+        """Write through SUNAPI when the camera is reachable, else through Wave."""
+        if self.sunapi is not None:
+            return await self.sunapi.apply_setting(
+                cgi, submenu, action, params, **kwargs
+            )
+        setting = next(
+            (key, value)
+            for key, value in params.items()
+            if key not in {"Channel", "Profile"}
+        )
+        await self.wave.write_advanced(
+            self.device.device_id, setting[0], str(setting[1])
+        )
+        return {f"Channel.0.{setting[0]}": str(setting[1])}
+
+
+async def open_sunapi(device: WaveDevice, username: str | None, password: str | None, verify_ssl: bool) -> SunapiClient | None:
+    """Return a SUNAPI client when the camera URL answers, else None.
+
+    A locked or rejected camera account is left alone. Wave streams still work.
+    """
+    user = device.username or username
+    secret = device.password or password
+    if not device.host or not user or not secret:
+        return None
+    client = SunapiClient(
+        device.host,
+        port=device.port,
+        username=user,
+        password=secret,
+        use_ssl=device.use_ssl,
+        verify_ssl=verify_ssl,
+    )
+    try:
+        await client.get_device_info()
+    except (SunapiAccountLocked, SunapiAuthError):
+        await client.close()
+        _LOGGER.warning(
+            "Wave camera %s rejected SUNAPI credentials. Events and settings stay on Wave.",
+            device.name,
+        )
+        return None
+    except (SunapiError, OSError, TimeoutError):
+        await client.close()
+        return None
+    return client
+
+
+def _wave_streams(wave: WaveServer, device: WaveDevice) -> list[StreamEndpoint]:
+    return [
+        StreamEndpoint(
+            channel=0,
+            role="main",
+            profile_id=1,
+            uri=wave.rtsp(device, secondary=False),
+        ),
+        StreamEndpoint(
+            channel=0,
+            role="sub",
+            profile_id=2,
+            uri=wave.rtsp(device, secondary=True),
+        ),
+    ]
+
+
+def camera_host_from_url(url: str | None) -> str | None:
+    if not url:
+        return None
+    return urlparse(url).hostname

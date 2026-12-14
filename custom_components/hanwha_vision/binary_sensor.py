@@ -123,8 +123,16 @@ async def async_setup_entry(
     entry: HanwhaConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Create event binary sensors for each channel."""
-    snapshot = entry.runtime_data.coordinator.data
+    """Create event binary sensors for every camera on the entry."""
+    entities: list = []
+    for binding in entry.runtime_data.cameras:
+        entities.extend(await _setup_camera(hass, entry, binding, async_add_entities))
+    async_add_entities(entities)
+
+
+async def _setup_camera(hass, entry, binding, async_add_entities):
+    """Create sensors for one camera."""
+    snapshot = binding.coordinator.data
     channel_device = snapshot.device.is_nvr
     entities: list[HanwhaBinarySensor] = []
     holders: dict[tuple, HanwhaRuleBinarySensor] = {}
@@ -141,6 +149,7 @@ async def async_setup_entry(
                         spec,
                         channel=channel,
                         channel_device=False,
+                        binding=binding,
                     )
                 )
                 continue
@@ -150,6 +159,7 @@ async def async_setup_entry(
                     spec,
                     channel=channel,
                     channel_device=channel_device,
+                    binding=binding,
                 )
             )
         for rule in snapshot.rules:
@@ -165,6 +175,7 @@ async def async_setup_entry(
                     rule_name=rule.name,
                     sub_type=None,
                     holders=holders,
+                    binding=binding,
                 )
             )
     for index in snapshot.alarm_inputs:
@@ -175,6 +186,7 @@ async def async_setup_entry(
                 index=index,
                 channel=snapshot.channels[0],
                 channel_device=channel_device,
+                binding=binding,
             )
         )
     for index in snapshot.alarm_outputs:
@@ -185,10 +197,11 @@ async def async_setup_entry(
                 index=index,
                 channel=snapshot.channels[0],
                 channel_device=channel_device,
+                binding=binding,
             )
         )
     if snapshot.wiseai is not None:
-        entities.append(HanwhaWiseAiBinarySensor(entry))
+        entities.append(HanwhaWiseAiBinarySensor(entry, binding=binding))
     known_rules = set(holders)
     remembered = await _load_rules(hass, entry, _identifier(snapshot, entry))
     for record in remembered:
@@ -207,10 +220,13 @@ async def async_setup_entry(
                 rule_name=record.get("rule_name"),
                 sub_type=record.get("sub_type"),
                 holders=holders,
+                binding=binding,
             )
         )
         known_rules.add(key)
-    store = Store(hass, 1, f"{DOMAIN}.rules.{entry.entry_id}")
+    store = Store(
+        hass, 1, f"{DOMAIN}.rules.{entry.entry_id}.{_identifier(snapshot, entry)}"
+    )
 
     def _persist() -> None:
         records = [
@@ -255,14 +271,15 @@ async def async_setup_entry(
             rule_name=rule_name,
             sub_type=event.sub_type,
             holders=holders,
+            binding=binding,
         )
         async_add_entities([sensor])
         _persist()
 
-    entry.runtime_data.listener.async_add_discovery(_discover)
-    async_add_entities(entities)
+    binding.listener.async_add_discovery(_discover)
     if remembered:
         _persist()
+    return entities
 
 
 def _rule_sensor(
@@ -275,6 +292,7 @@ def _rule_sensor(
     rule_name: str | None,
     sub_type: str | None,
     holders: dict[tuple, HanwhaRuleBinarySensor],
+    binding=None,
 ) -> HanwhaRuleBinarySensor:
     sensor = HanwhaRuleBinarySensor(
         entry,
@@ -285,6 +303,7 @@ def _rule_sensor(
         name=human_rule_name(kind, rule_name, sub_type=sub_type),
         sub_type=sub_type,
         rule_name=rule_name,
+        binding=binding,
     )
     holders[(channel, kind, rule_id)] = sensor
     return sensor
@@ -294,7 +313,9 @@ async def _load_rules(
     hass: HomeAssistant, entry: HanwhaConfigEntry, identifier: str
 ) -> list[dict]:
     """Rules seen before, plus entity-registry leftovers from 0.2.0."""
-    store = Store(hass, 1, f"{DOMAIN}.rules.{entry.entry_id}")
+    store = Store(
+        hass, 1, f"{DOMAIN}.rules.{entry.entry_id}.{identifier}"
+    )
     stored = await store.async_load()
     found: dict[tuple, dict] = {}
     if isinstance(stored, dict):
@@ -359,9 +380,12 @@ class HanwhaBinarySensor(HanwhaEntity, BinarySensorEntity):
         *,
         channel: int,
         channel_device: bool,
+        binding=None,
     ) -> None:
         """Create a sensor for one event kind."""
-        super().__init__(entry, channel=channel, channel_device=channel_device)
+        super().__init__(
+            entry, channel=channel, channel_device=channel_device, binding=binding
+        )
         self._kind = spec.kind
         self._rule_id: str | None = None
         self._attr_translation_key = spec.key
@@ -420,13 +444,18 @@ class HanwhaRuleBinarySensor(HanwhaBinarySensor):
         name: str,
         sub_type: str | None = None,
         rule_name: str | None = None,
+        binding=None,
     ) -> None:
         """Create a sensor for one configured rule."""
         spec = BinarySpec(
             kind, kind, _device_class_for(kind), icon=_ICONS.get(kind)
         )
         super().__init__(
-            entry, spec, channel=channel, channel_device=channel_device
+            entry,
+            spec,
+            channel=channel,
+            channel_device=channel_device,
+            binding=binding,
         )
         self._rule_id = rule_id
         self._sub_type = sub_type
@@ -472,9 +501,12 @@ class HanwhaAlarmBinarySensor(HanwhaEntity, BinarySensorEntity):
         index: int,
         channel: int,
         channel_device: bool,
+        binding=None,
     ) -> None:
         """Create one alarm sensor."""
-        super().__init__(entry, channel=channel, channel_device=channel_device)
+        super().__init__(
+            entry, channel=channel, channel_device=channel_device, binding=binding
+        )
         self._kind = kind
         self._rule_id = str(index)
         self._attr_translation_key = kind
@@ -517,9 +549,9 @@ class HanwhaWiseAiBinarySensor(HanwhaEntity, BinarySensorEntity):
     _attr_device_class = BinarySensorDeviceClass.RUNNING
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
-    def __init__(self, entry: HanwhaConfigEntry) -> None:
+    def __init__(self, entry: HanwhaConfigEntry, binding=None) -> None:
         """Create the WiseAI aggregate on the parent device."""
-        super().__init__(entry, channel=None, channel_device=False)
+        super().__init__(entry, channel=None, channel_device=False, binding=binding)
         self._attr_unique_id = f"{self._identifier}_wiseai"
 
     @property

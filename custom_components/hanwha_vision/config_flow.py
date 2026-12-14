@@ -19,9 +19,13 @@ from homeassistant.core import callback
 from homeassistant.helpers.device_registry import format_mac
 
 from .const import (
+    CONF_CONNECTION,
     CONF_MAC,
     CONF_USE_SSL,
+    CONNECTION_SUNAPI,
+    CONNECTION_WAVE,
     DEFAULT_PORT,
+    DEFAULT_WAVE_PORT,
     DOMAIN,
     DEFAULT_AI_AUTO_OFF,
     OPT_AI_AUTO_OFF,
@@ -29,6 +33,7 @@ from .const import (
     OPT_DIAGNOSTICS,
     OPT_SUB_STREAM,
 )
+from .hanwha_wave.client import WaveServer
 from .hanwha_sunapi.client import SunapiClient
 from .hanwha_sunapi.errors import (
     SunapiAccountLocked,
@@ -48,6 +53,14 @@ _USER_SCHEMA = vol.Schema(
         vol.Required(CONF_PASSWORD): str,
         vol.Required(CONF_USE_SSL): bool,
         vol.Required(CONF_VERIFY_SSL): bool,
+        vol.Optional(CONF_CONNECTION, default=CONNECTION_SUNAPI): vol.In(
+            {
+                CONNECTION_SUNAPI: "Camera or NVR (SUNAPI)",
+                CONNECTION_WAVE: "Wisenet Wave server",
+            }
+        ),
+        vol.Optional("camera_username", default=""): str,
+        vol.Optional("camera_password", default=""): str,
     }
 )
 
@@ -68,6 +81,8 @@ class HanwhaConfigFlow(ConfigFlow, domain=DOMAIN):
         """Ask for the camera address and a SUNAPI user."""
         errors: dict[str, str] = {}
         if user_input is not None:
+            if user_input.get(CONF_CONNECTION) == CONNECTION_WAVE:
+                return await self._async_create_wave(user_input)
             try:
                 info = await self._async_probe(user_input)
             except SunapiAccountLocked:
@@ -88,6 +103,7 @@ class HanwhaConfigFlow(ConfigFlow, domain=DOMAIN):
                     return self.async_create_entry(
                         title=info.device_name or info.model or user_input[CONF_HOST],
                         data={
+                            CONF_CONNECTION: CONNECTION_SUNAPI,
                             CONF_HOST: user_input[CONF_HOST].strip(),
                             CONF_PORT: int(user_input[CONF_PORT]),
                             CONF_USERNAME: user_input[CONF_USERNAME],
@@ -102,6 +118,7 @@ class HanwhaConfigFlow(ConfigFlow, domain=DOMAIN):
             CONF_PORT: DEFAULT_PORT,
             CONF_USE_SSL: False,
             CONF_VERIFY_SSL: True,
+            CONF_CONNECTION: CONNECTION_SUNAPI,
         }
         return self.async_show_form(
             step_id="user",
@@ -150,7 +167,11 @@ class HanwhaConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_PASSWORD: user_input[CONF_PASSWORD],
             }
             try:
-                info = await self._async_probe(candidate)
+                if entry.data.get(CONF_CONNECTION) == CONNECTION_WAVE:
+                    await self._async_wave_login(candidate)
+                    info = None
+                else:
+                    info = await self._async_probe(candidate)
             except SunapiAccountLocked:
                 errors["base"] = "account_locked"
             except SunapiAuthError:
@@ -159,8 +180,12 @@ class HanwhaConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "cannot_connect"
             except SunapiError:
                 errors["base"] = "unknown"
+            except PermissionError:
+                errors["base"] = "invalid_auth"
+            except (ConnectionError, OSError, TimeoutError):
+                errors["base"] = "cannot_connect"
             else:
-                if info.unique_id:
+                if info is not None and info.unique_id:
                     await self.async_set_unique_id(info.unique_id)
                     self._abort_if_unique_id_mismatch(reason="unique_id_mismatch")
                 return self.async_update_reload_and_abort(
@@ -242,6 +267,70 @@ class HanwhaConfigFlow(ConfigFlow, domain=DOMAIN):
     def async_get_options_flow(config_entry) -> HanwhaOptionsFlow:
         """Return the options flow."""
         return HanwhaOptionsFlow()
+
+    async def _async_wave_login(self, data: dict[str, Any]) -> str:
+        server = WaveServer(
+            data[CONF_HOST].strip(),
+            port=int(data[CONF_PORT]),
+            username=data[CONF_USERNAME],
+            password=data[CONF_PASSWORD],
+            use_ssl=bool(data.get(CONF_USE_SSL, True)),
+            verify_ssl=bool(data.get(CONF_VERIFY_SSL, False)),
+        )
+        try:
+            return await server.login()
+        finally:
+            await server.close()
+
+    async def _async_create_wave(self, user_input: dict[str, Any]) -> ConfigFlowResult:
+        """Sign in to Wave and create one entry for every camera it lists."""
+        server = WaveServer(
+            user_input[CONF_HOST].strip(),
+            port=int(user_input[CONF_PORT] or DEFAULT_WAVE_PORT),
+            username=user_input[CONF_USERNAME],
+            password=user_input[CONF_PASSWORD],
+            use_ssl=bool(user_input[CONF_USE_SSL]),
+            verify_ssl=bool(user_input[CONF_VERIFY_SSL]),
+        )
+        try:
+            server_id = await server.login()
+            cameras = await server.cameras()
+        except PermissionError:
+            return self.async_show_form(
+                step_id="user",
+                data_schema=self.add_suggested_values_to_schema(_USER_SCHEMA, user_input),
+                errors={"base": "invalid_auth"},
+            )
+        except (ConnectionError, OSError, TimeoutError):
+            return self.async_show_form(
+                step_id="user",
+                data_schema=self.add_suggested_values_to_schema(_USER_SCHEMA, user_input),
+                errors={"base": "cannot_connect"},
+            )
+        finally:
+            await server.close()
+        if not cameras:
+            return self.async_show_form(
+                step_id="user",
+                data_schema=self.add_suggested_values_to_schema(_USER_SCHEMA, user_input),
+                errors={"base": "no_cameras"},
+            )
+        await self.async_set_unique_id(f"wave:{server_id}")
+        self._abort_if_unique_id_configured()
+        return self.async_create_entry(
+            title="Wisenet Wave",
+            data={
+                CONF_CONNECTION: CONNECTION_WAVE,
+                CONF_HOST: user_input[CONF_HOST].strip(),
+                CONF_PORT: int(user_input[CONF_PORT] or DEFAULT_WAVE_PORT),
+                CONF_USERNAME: user_input[CONF_USERNAME],
+                CONF_PASSWORD: user_input[CONF_PASSWORD],
+                CONF_USE_SSL: bool(user_input[CONF_USE_SSL]),
+                CONF_VERIFY_SSL: bool(user_input[CONF_VERIFY_SSL]),
+                "camera_username": user_input.get("camera_username") or "",
+                "camera_password": user_input.get("camera_password") or "",
+            },
+        )
 
     async def _async_probe(self, data: dict[str, Any]) -> DeviceInfo:
         client = SunapiClient(
