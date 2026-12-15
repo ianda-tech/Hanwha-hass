@@ -13,7 +13,7 @@ from homeassistant.helpers.device_registry import (
 )
 from homeassistant.helpers.entity import Entity
 
-from .const import DOMAIN, MANUFACTURER
+from .const import CONF_USE_SSL, DOMAIN, MANUFACTURER
 from .hanwha_sunapi.models import DeviceSnapshot
 from .runtime import HanwhaConfigEntry
 
@@ -72,6 +72,9 @@ def build_device_info(
     """Build the device registry entry for a camera, NVR, or NVR channel."""
     device = snapshot.device
     parent = _identifier(snapshot, entry)
+    host = entry.data["host"]
+    port = entry.data["port"]
+    scheme = "https" if entry.data.get(CONF_USE_SSL) else "http"
     name = device.device_name or device.model or "Hanwha Vision"
     if channel_device and channel is not None:
         return DeviceInfo(

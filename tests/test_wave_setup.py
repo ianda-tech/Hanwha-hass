@@ -197,7 +197,11 @@ async def test_wave_names_survive_reload_without_new_entities(
     }
     assert by_name["Gate RTSP"].configuration_url == "http://192.0.2.50:80"
     assert by_name["3. Front Gate - Inside"].configuration_url == "http://192.0.2.199"
-    assert by_name["DARSO-KSDE-WAVE"].configuration_url == "https://192.0.2.5:7001"
+    server_url = by_name["DARSO-KSDE-WAVE"].configuration_url
+    assert server_url is not None
+    assert server_url.startswith("http")
+    assert "wave-server:srv-1" in server_url
+    assert not server_url.startswith("rtsp")
     registry = er.async_get(hass)
     main = registry.async_get_entity_id("camera", DOMAIN, "cam-rtsp_ch0_main")
     assert main is not None

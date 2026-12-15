@@ -19,6 +19,13 @@ The newest entry is the version in `custom_components/hanwha_vision/manifest.jso
 - An administrator sidebar, **Hanwha cameras**, and a device link that open each camera or Wave server web page through Home Assistant. The camera password stays on the server.
 - Sub streams play again. On a direct camera the low stream is the H.264 profile from `videoprofile`, at `profileN/media.smp`, with the sensor number in the path on a multi-channel camera such as the XNF-A9014R. On a Wave camera that answers SUNAPI, that same profile is used with the camera's own account. A camera that only exists in Wave uses `rtsp://server:7001/{id}?stream=1` and the Wave session token, which is sent as a header and is not written into the URL. Entity ids are unchanged.
 
+## [2.1.1] - 2026-12-15
+
+### Fixed
+
+- Camera entities add again when a Wave camera's address is an RTSP stream. Home Assistant only accepts an http or https link on the device, and that stream address was rejected before the entity id existed. The stream URL is unchanged. The device link is the camera's web page, or the Wave server's web page when the camera has no http(s) address.
+- The Wave event poll is a background task, so startup no longer waits for it to finish.
+
 ## [2.1.0] - 2026-12-15
 
 ### Added
