@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="360" viewBox="0 0 880 360">
+  <rect width="880" height="360" rx="16" fill="#1c2428"/>
+  <text x="40" y="48" fill="#f4f7f8" font-family="sans-serif" font-size="22">Zoomed out</text>
+  <text x="480" y="48" fill="#f4f7f8" font-family="sans-serif" font-size="22">Zoomed in</text>
+  <circle cx="200" cy="200" r="120" fill="#101618" stroke="#7d8b92" stroke-width="3"/>
+  <circle cx="200" cy="200" r="108" fill="#243036"/>
+  <path d="M120 210 Q200 150 280 210" fill="none" stroke="#d7e2e6" stroke-width="3"/>
+  <path d="M150 170 Q200 230 250 170" fill="none" stroke="#9fb0b6" stroke-width="2"/>
+  <rect x="480" y="90" width="340" height="220" rx="8" fill="#243036" stroke="#7d8b92"/>
+  <path d="M520 250 L560 160 L620 230 L700 140 L780 250" fill="none" stroke="#d7e2e6" stroke-width="3"/>
+  <text x="40" y="340" fill="#9fb0b6" font-family="sans-serif" font-size="14">The raw fisheye circle</text>
+  <text x="480" y="340" fill="#9fb0b6" font-family="sans-serif" font-size="14">The same picture, dewarped</text>
+</svg>

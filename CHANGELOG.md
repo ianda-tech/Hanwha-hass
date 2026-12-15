@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [semantic versions](CONTRIBUTING.md).
 The newest entry is the version in `custom_components/hanwha_vision/manifest.json`.
 
+## [2.3.0] - 2026-12-15
+
+### Added
+
+- A Lovelace card, **Hanwha fisheye**, for fisheye models (XNF, PNF, QNF, SNF, TNF). Zoomed out it shows the raw circle. Zooming in dewarps that circle into a perspective view, and zooming out returns to the circle. Drag pans with a little inertia, and a double tap resets the view. Single, quad, panorama and double panorama are layouts of the one live picture. Ceiling, wall and ground come from the camera when it reports a mount, and the card can override them. The card is registered as a Lovelace resource when Home Assistant is using storage mode.
+
 ## [2.2.0] - 2026-12-15
 
 ### Added

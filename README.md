@@ -83,6 +83,16 @@ On the XNO-A9084R, XNF-A9014R, XNF-A9014RV, PND-A9082RV and XND-A9084RV, the SUN
 
 This picture is an illustration, not a screenshot.
 
+## Fisheye dewarp
+
+Fisheye models (names starting with XNF, PNF, QNF, SNF or TNF, including the XNF-A9014R) can use the **Hanwha fisheye** Lovelace card. The integration registers it when Lovelace is in storage mode. In YAML mode, add a resource of type module at `/hanwha_vision/hanwha-dewarp-card.js`.
+
+Zoomed fully out, the card shows the raw fisheye circle. The scroll wheel, or a pinch on a phone, zooms in and the picture eases into a normal perspective view. Zooming back out returns to the circle. Drag to look around. A double tap resets the view. Single, quad, panorama and double panorama are layouts of that one picture. Ceiling, wall and ground are read from the camera when it reports a mount, and the card editor can override them.
+
+![Fisheye circle beside the dewarped view](docs/images/fisheye-dewarp.svg)
+
+The projection runs in the browser. It uses the camera's live picture when the stream exposes a video element, and snapshots otherwise. It is not the camera's own dewarp channels, and it needs WebGL.
+
 ## Why some cameras have more entities
 
 A camera that Home Assistant can also reach with SUNAPI has the same base sensors as a Wave-only camera, plus the Hanwha rule sensors (a line or area named by the camera), the WiseAI summary, and any alarm inputs and outputs the camera reports. Those are not a second copy of the Wave sensors. The event stream uses SUNAPI when the camera answers, and Wave's log otherwise, not both. The shared set is 43 entities: the event detectors, the main and sub streams, the analytics event, the diagnostic sensors, and the clock sensors. The higher counts on the Hanwha cameras are those extra SUNAPI sensors.

@@ -136,6 +136,16 @@ class HanwhaCamera(CoordinatorEntity[HanwhaCoordinator], Camera):
         self._attr_translation_key = "primary" if role == "main" else "secondary"
         self._attr_unique_id = f"{self._identifier}_ch{channel}_{role}"
 
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Tell the dewarp card which cameras are fisheye and how they are mounted."""
+        from .fisheye import fisheye_attributes
+
+        data = self.coordinator.data
+        if data is None:
+            return {}
+        return fisheye_attributes(data.device.model, data.views)
+
     async def stream_source(self) -> str | None:
         """Return the RTSP URI with credentials for ffmpeg."""
         endpoint = self._current_endpoint()
