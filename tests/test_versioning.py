@@ -42,6 +42,29 @@ def test_a_release_is_planned_only_when_the_version_changes() -> None:
     assert module.plan_release(None, "2.3.0", changelog) is not None
 
 
+def test_a_version_is_tagged_at_its_last_consistent_commit() -> None:
+    """Later fixes in the same version stay on the tag. A mismatched commit is skipped."""
+    module = _versioning()
+    early = "## [2.2.0] - 2026-12-15\n\n### Added\n\n- Recordings\n"
+    full = (
+        "## [2.2.0] - 2026-12-15\n\n### Added\n\n- Recordings\n"
+        "- Primary follows the Wave profile URL\n"
+    )
+    mismatched = "## [2.2.0] - 2026-12-15\n\n### Added\n\n- Recordings\n"
+    chosen = module.select_releases(
+        [
+            ("first", "2.2.0", early),
+            ("broken", "2.1.1", mismatched),
+            ("merged", "2.2.0", full),
+        ],
+        "2.1.2",
+    )
+    assert [(sha, version) for sha, version, _notes in chosen] == [("merged", "2.2.0")]
+    assert "Wave profile" in chosen[0][2]
+    same = module.select_releases([("merged", "2.2.0", full)], "2.2.0")
+    assert same == []
+
+
 def test_a_changelog_mismatch_is_rejected() -> None:
     """The release script refuses to tag a version the changelog does not lead with."""
     import pytest

@@ -70,6 +70,43 @@ def should_publish(previous: str | None, current: str) -> bool:
     return previous != current
 
 
+def select_releases(
+    commits: list[tuple[str, str | None, str | None]],
+    before_version: str | None,
+) -> list[tuple[str, str, str]]:
+    """Choose one tag per new version in a push to main.
+
+    ``commits`` is oldest first, as ``(sha, manifest version, changelog text)``.
+    A commit whose changelog heading does not match its manifest is skipped.
+    The tag points at the last consistent commit that still has that version,
+    so later fixes in the same release are what the tag contains.
+    """
+    last: dict[str, tuple[str, str]] = {}
+    order: list[str] = []
+    for sha, current, changelog in commits:
+        if not current or changelog is None:
+            continue
+        if SEMVER.fullmatch(current) is None:
+            continue
+        try:
+            top = changelog_version_from_text(changelog)
+            notes = release_notes_from_text(changelog, current)
+        except ValueError:
+            continue
+        if top != current:
+            continue
+        if current not in last:
+            order.append(current)
+        last[current] = (sha, notes)
+    chosen: list[tuple[str, str, str]] = []
+    for version in order:
+        if version == before_version:
+            continue
+        sha, notes = last[version]
+        chosen.append((sha, version, notes))
+    return chosen
+
+
 def plan_release(previous: str | None, current: str, changelog: str) -> str | None:
     """Return release notes when a new version should be tagged.
 
