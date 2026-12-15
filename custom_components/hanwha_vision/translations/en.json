@@ -14,9 +14,9 @@
           "password": "Password",
           "use_ssl": "Use HTTPS",
           "verify_ssl": "Verify SSL certificate",
-          "connection": "Connection",
-          "camera_username": "Camera username",
-          "camera_password": "Camera password"
+          "connection": "Connection type",
+          "camera_username": "Camera admin username (optional)",
+          "camera_password": "Camera admin password (optional)"
         },
         "data_description": {
           "host": "IP address or hostname of the camera or NVR.",
@@ -26,8 +26,8 @@
           "use_ssl": "Connect with HTTPS instead of HTTP.",
           "verify_ssl": "Reject self-signed certificates. Turn this off only for a camera or Wave server you trust.",
           "connection": "Camera or NVR uses SUNAPI on port 80. Wisenet Wave is the VMS, usually HTTPS port 7001.",
-          "camera_username": "Only for Wave. SUNAPI user for two-way image settings and the full event stream, when it differs from the Wave login.",
-          "camera_password": "Password for that SUNAPI user. Leave blank to use the credentials Wave stored for the camera."
+          "camera_username": "Only needed if a camera rejects settings changes with the account Wave stored.",
+          "camera_password": "Only needed if a camera rejects settings changes with the account Wave stored."
         }
       },
       "reauth_confirm": {
@@ -50,7 +50,10 @@
           "username": "Username",
           "password": "Password",
           "use_ssl": "Use HTTPS",
-          "verify_ssl": "Verify SSL certificate"
+          "verify_ssl": "Verify SSL certificate",
+          "connection": "Connection type",
+          "camera_username": "Camera admin username (optional)",
+          "camera_password": "Camera admin password (optional)"
         },
         "data_description": {
           "host": "IP address or hostname of the camera or NVR.",
@@ -58,7 +61,10 @@
           "username": "SUNAPI user.",
           "password": "Leave blank to keep the stored password.",
           "use_ssl": "Connect with HTTPS instead of HTTP.",
-          "verify_ssl": "Reject self-signed certificates."
+          "verify_ssl": "Reject self-signed certificates.",
+          "connection": "Camera or NVR uses SUNAPI on port 80. Wisenet Wave is the VMS, usually HTTPS port 7001.",
+          "camera_username": "Only needed if a camera rejects settings changes with the account Wave stored.",
+          "camera_password": "Only needed if a camera rejects settings changes with the account Wave stored."
         }
       }
     },
@@ -67,6 +73,7 @@
       "invalid_auth": "The username or password was rejected. It will not be retried until you submit again.",
       "account_locked": "The camera blocked this account (HTTP 490). Wait for the lockout to clear, then submit once. The integration will not retry.",
       "unknown": "Unexpected response from the camera.",
+      "wave_server": "This looks like a Wisenet Wave server. Choose Wisenet Wave server as the connection type.",
       "no_identifier": "The camera did not return a serial number or MAC address.",
       "no_cameras": "Wisenet Wave did not list any cameras."
     },

@@ -30,6 +30,7 @@ from custom_components.hanwha_vision.hanwha_sunapi.errors import (
     SunapiAccountLocked,
     SunapiAuthError,
     SunapiConnectionError,
+    SunapiResponseError,
 )
 
 from .common import PASSWORD, patch_sunapi
@@ -236,6 +237,69 @@ async def test_reconfigure_keeps_blank_password(
     assert result["reason"] == "reconfigure_successful"
     assert entry.data[CONF_HOST] == "192.0.2.20"
     assert entry.data[CONF_PASSWORD] == PASSWORD
+
+
+async def test_port_7001_as_a_camera_is_called_a_wave_server(
+    hass: HomeAssistant,
+) -> None:
+    """SUNAPI on port 7001 is the Wave mediaserver, not an unexpected camera."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="wave:srv-1",
+        data={**_user_input(port=7001, use_ssl=True), CONF_CONNECTION: CONNECTION_WAVE},
+        title="DARSO-KSDE-WAVE",
+    )
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_RECONFIGURE, "entry_id": entry.entry_id},
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        _user_input(host="192.168.1.10", port=7001, use_ssl=True, connection="sunapi"),
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"]["base"] == "wave_server"
+
+
+async def test_a_wave_reply_on_another_port_is_called_a_wave_server(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    """An Nx-style body is not reported as an unexpected camera response."""
+
+    async def _wave_body(_self, _data):
+        raise SunapiResponseError('{"errorId":"notFound","errorString":"nx"}')
+
+    monkeypatch.setattr(
+        "custom_components.hanwha_vision.config_flow.HanwhaConfigFlow._async_probe",
+        _wave_body,
+    )
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        _user_input(port=80, connection="sunapi"),
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"]["base"] == "wave_server"
+
+
+def test_reconfigure_labels_name_the_camera_admin_fields() -> None:
+    """The reconfigure form does not show raw camera_username keys."""
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "custom_components" / "hanwha_vision"
+    for name in ("strings.json", "translations/en.json"):
+        document = json.loads((root / name).read_text())
+        data = document["config"]["step"]["reconfigure"]["data"]
+        description = document["config"]["step"]["reconfigure"]["data_description"]
+        assert data["connection"] == "Connection type"
+        assert data["camera_username"] == "Camera admin username (optional)"
+        assert data["camera_password"] == "Camera admin password (optional)"
+        assert "account Wave stored" in description["camera_username"]
+        assert document["config"]["error"]["wave_server"].startswith(
+            "This looks like a Wisenet Wave server"
+        )
 
 
 async def test_options_flow(hass: HomeAssistant, monkeypatch) -> None:
