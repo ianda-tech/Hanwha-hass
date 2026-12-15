@@ -540,44 +540,53 @@ _AI_MODEL = re.compile(
     r"^(?:XNO|XNF|XND|XNV|XNB|PNM|PND|PNV|TNO|TNF)-A\d",
     re.IGNORECASE,
 )
-_RUNNING = {"running", "active", "started", "start", "1", "true", "on"}
+_APP_NAME_LEAVES = {"appid", "appname", "applicationname", "application", "name"}
+_STATUS_LEAVES = ("Status", "AppStatus", "State")
+_VERSION_LEAVES = ("Version", "AppVersion", "VersionNumber")
+_RUNNING_WORDS = {"running", "run", "start", "started", "starting", "active", "on", "true"}
+
+
+def _status_kind(status: str) -> str:
+    """Map Open SDK status text, including ``Running...``, onto running or stopped."""
+    compact = re.sub(r"[^a-z]", "", status.lower())
+    if compact in _RUNNING_WORDS or compact.startswith("running") or compact.startswith("start"):
+        return "running"
+    return "stopped"
 
 
 def wiseai_from_flat(flat: dict[str, str]) -> dict[str, str] | None:
     """Return a WiseAI Open SDK app when the camera lists one.
 
-    Names seen in the field are WiseAI, WiseAIApp and AI_Analytics.
-    The Open SDK version in device info is the platform, not this app.
+    Open SDK 25 and 26 use AppID, AppName or ApplicationName, and a status
+    such as ``Running...``. The match ignores case. Built-in is decided later,
+    only when no app row exists.
     """
     status: str | None = None
     version: str | None = None
     app_id: str | None = None
     app_prefixes: list[str] = []
     for key, value in flat.items():
+        if not value or not value.strip():
+            continue
         leaf = key.rsplit(".", 1)[-1].lower()
-        lowered = key.lower()
         compact = re.sub(r"[^a-z0-9]", "", value.strip().lower())
-        if leaf in {"appid", "appname"} and compact in _AI_APP_NAMES:
-            app_prefixes.append(key.rsplit(".", 1)[0])
+        if leaf in _APP_NAME_LEAVES and compact in _AI_APP_NAMES:
+            prefix = key.rsplit(".", 1)[0] if "." in key else ""
+            app_prefixes.append(prefix)
             app_id = app_id or value.strip()
-        if "wiseai" in lowered and leaf == "status" and value.strip():
-            status = value.strip()
-        if "wiseai" in lowered and "version" in leaf and value.strip():
-            version = value.strip()
     for prefix in app_prefixes:
-        status = status or _prefixed(flat, prefix, "Status")
-        version = version or _prefixed(flat, prefix, "Version")
-        app_id = app_id or _prefixed(flat, prefix, "AppID")
-    if not status and not version and not app_id:
+        for leaf in _STATUS_LEAVES:
+            status = status or _prefixed(flat, prefix, leaf)
+        for leaf in _VERSION_LEAVES:
+            version = version or _prefixed(flat, prefix, leaf)
+        app_id = app_id or _prefixed(flat, prefix, "AppID") or _prefixed(
+            flat, prefix, "AppName"
+        )
+    if not app_id and not status:
         return None
-    found: dict[str, str] = {"installed": "true"}
+    found: dict[str, str] = {"installed": "true", "status_kind": _status_kind(status or "")}
     if status:
         found["status"] = status
-        found["status_kind"] = (
-            "running" if status.strip().lower() in _RUNNING else "stopped"
-        )
-    else:
-        found["status_kind"] = "stopped"
     if version:
         found["version"] = version
     if app_id:
@@ -648,7 +657,7 @@ def _lookup(flat: dict[str, str], *names: str) -> str | None:
 
 
 def _prefixed(flat: dict[str, str], prefix: str, leaf: str) -> str | None:
-    target = f"{prefix}.{leaf}".lower()
+    target = leaf.lower() if not prefix else f"{prefix}.{leaf}".lower()
     for key, value in flat.items():
         if key.lower() == target and value.strip():
             return value.strip()
