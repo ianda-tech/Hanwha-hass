@@ -49,6 +49,7 @@ class HanwhaConfigEntity(CoordinatorEntity[HanwhaCoordinator]):
             entry,
             channel=control.channel,
             channel_device=snapshot.device.is_nvr,
+            hass=self.coordinator.hass,
         )
 
     def _current(self) -> str | None:

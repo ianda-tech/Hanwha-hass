@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [semantic versions](CONTRIBUTING.md).
 The newest entry is the version in `custom_components/hanwha_vision/manifest.json`.
 
+## [2.1.2] - 2026-12-15
+
+### Fixed
+
+- Camera entities add on Home Assistant 2026.12. A camera is linked to the Wave server with `via_device_id` after that device is registered. The deprecated `via_device` tuple was rejected while the server device was still missing, so the camera was never added.
+- The Wave event poll is a config-entry background task. Startup no longer waits for `WaveServer._poll_events`.
+- The unverified TLS context for a Wave server is built off the event loop.
+
 ## [2.1.1] - 2026-12-15
 
 ### Fixed
