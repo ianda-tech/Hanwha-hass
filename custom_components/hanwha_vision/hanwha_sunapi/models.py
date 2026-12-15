@@ -98,6 +98,7 @@ class StreamEndpoint:
     token: str | None = None
     resolution: str | None = None
     source_channel: int | None = None
+    profile_bound: bool = True
 
 
 @dataclass(frozen=True)

@@ -144,7 +144,7 @@ def prepare_controls(snapshot: DeviceSnapshot) -> list[PreparedControl]:
             prepared.append(control)
             seen.add(identity)
         for stream in snapshot.streams:
-            if stream.channel != channel:
+            if stream.channel != channel or not stream.profile_bound:
                 continue
             prepared.extend(
                 _profile_controls(

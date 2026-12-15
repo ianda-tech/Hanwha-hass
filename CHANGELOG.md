@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [semantic versions](CONTRIBUTING.md).
 The newest entry is the version in `custom_components/hanwha_vision/manifest.json`.
 
+## [2.3.2] - 2026-12-15
+
+### Fixed
+
+- Primary and secondary settings follow the profile number in the RTSP URL Wave reports for that stream. NX lists those URLs as stream 1 and stream 2. Stream 1 was being read as the secondary, so a 480x480 secondary was edited through the primary profile. When the secondary URL has no profile number, those settings are left unbound instead of copying the primary profile. The camera's default profile is used for primary only when Wave does not name one. Entity ids are unchanged.
+- The event poll and the camera event stream are started with Home Assistant's started helper, on the event loop. After 2.3.1 they could stay stopped, so the event stream stayed disconnected and clock drift and the last event stayed unknown.
+
 ## [2.3.1] - 2026-12-15
 
 ### Fixed

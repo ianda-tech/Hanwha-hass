@@ -3,32 +3,31 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
 
-from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
-from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.start import async_at_started
 
 
 def schedule_background(
     hass: HomeAssistant,
-    entry: Any,
+    entry,
     start: Callable[[], None],
-) -> Callable[[], None] | None:
-    """Run ``start`` once Home Assistant is up.
+) -> Callable[[], None]:
+    """Run ``start`` once Home Assistant has started.
 
     A task created inside ``async_setup_entry`` is still in the set bootstrap
-    waits on, including a config-entry background task. Home Assistant 2026.12
-    then logs that it is waiting on ``WaveServer._poll_events``. Create the
-    task after ``EVENT_HOMEASSISTANT_STARTED`` instead. A reload while
-    Home Assistant is already running starts immediately.
+    waits on. ``async_at_started`` runs the callback immediately when Home
+    Assistant is already up, and on the started event otherwise. The callback
+    is marked so it stays on the event loop. A plain listener can be handed
+    to the executor, and then the poll never starts.
 
-    The return value removes a deferred start. It is ``None`` when ``start``
-    has already run.
+    The return value cancels a start that has not run yet.
     """
-    if hass.state == CoreState.running:
+
+    @callback
+    def _run(_hass: HomeAssistant) -> None:
         start()
-        return None
-    remove = hass.bus.async_listen_once(
-        EVENT_HOMEASSISTANT_STARTED, lambda _event: start()
-    )
-    return entry.async_on_unload(remove)
+
+    remove = async_at_started(hass, _run)
+    entry.async_on_unload(remove)
+    return remove

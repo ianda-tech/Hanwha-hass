@@ -315,6 +315,9 @@ async def test_wave_event_poll_does_not_block_startup(hass: HomeAssistant) -> No
     seen: list[str] = []
 
     class _Entry:
+        def async_on_unload(self, func):
+            return func
+
         def async_create_background_task(self, hass_arg, target, name, eager_start=True):
             seen.append(name)
             return hass_arg.async_create_background_task(

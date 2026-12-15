@@ -35,9 +35,29 @@ def streams_from_wave(payload: Any) -> list[MappedStream]:
     for node in _documents(payload):
         for item in _stream_rows(node):
             mapped = _row(item)
-            if mapped is None or mapped.role in found:
+            if mapped is None:
                 continue
-            found[mapped.role] = mapped
+            current = found.get(mapped.role)
+            if current is None:
+                found[mapped.role] = mapped
+                continue
+            # A later row can add the picture size or the profile the first row missed.
+            # The profile already chosen is kept.
+            if (current.profile_id is None and mapped.profile_id is not None) or (
+                not current.resolution and mapped.resolution
+            ) or (not current.url and mapped.url):
+                found[mapped.role] = MappedStream(
+                    role=mapped.role,
+                    resolution=current.resolution or mapped.resolution,
+                    url=current.url or mapped.url,
+                    profile_id=current.profile_id
+                    if current.profile_id is not None
+                    else mapped.profile_id,
+                    pixels=current.pixels or mapped.pixels,
+                    source_channel=current.source_channel
+                    if current.source_channel is not None
+                    else mapped.source_channel,
+                )
         for role, url in _named_urls(node).items():
             current = found.get(role)
             source_channel, parsed_profile = channel_and_profile(url)
@@ -165,20 +185,45 @@ def _named_urls(node: dict[str, Any]) -> dict[str, str]:
             url = value.get("url") or value.get("streamUrl")
             if isinstance(url, str):
                 found[role] = url
-    raw = node.get("streamUrls")
+    raw = node.get("streamUrls") or node.get("streamUrl")
     if isinstance(raw, str):
         raw = _json_object(raw)
     if isinstance(raw, dict):
+        keys = {str(index) for index in raw}
         for index, url in raw.items():
-            if not isinstance(url, str):
+            if not isinstance(url, str) or not url.startswith("rtsp:"):
                 continue
-            role = "main" if str(index) in {"0", "1", "primary"} else "sub"
-            if str(index) in {"0", "primary"}:
-                role = "main"
-            elif str(index) in {"1", "2", "secondary"}:
-                role = "sub"
-            found.setdefault(role, url)
+            role = _stream_url_role(str(index), keys)
+            if role is not None:
+                found.setdefault(role, url)
+    # Wave also stores the primary RTSP address on the device itself.
+    device_url = node.get("url")
+    if (
+        isinstance(device_url, str)
+        and device_url.startswith("rtsp:")
+        and "main" not in found
+    ):
+        found["main"] = device_url
     return found
+
+
+def _stream_url_role(index: str, keys: set[str]) -> str | None:
+    """Map a Wave streamUrls key to primary or secondary.
+
+    NX REST uses ``1`` for primary and ``2`` for secondary. A zero-based
+    list uses ``0`` for primary and ``1`` for secondary. ``1`` is secondary
+    only when ``0`` is also present.
+    """
+    lowered = index.lower()
+    if lowered in {"0", "primary", "main", "high"}:
+        return "main"
+    if lowered in {"secondary", "sub", "low"}:
+        return "sub"
+    if lowered == "1":
+        return "sub" if "0" in keys else "main"
+    if lowered == "2":
+        return "sub"
+    return None
 
 
 def _row(item: dict[str, Any]) -> MappedStream | None:
