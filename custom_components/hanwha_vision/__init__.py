@@ -7,6 +7,7 @@ import logging
 from homeassistant.config_entries import ConfigEntryDisabler
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
@@ -34,7 +35,9 @@ from .hanwha_wave.client import WaveServer
 from .hanwha_wave.facade import WaveCameraClient, open_sunapi
 from .wave_names import camera_record, matching_resources, normalise_mac, server_registry_id, shared_addresses
 
-__all__ = ["DOMAIN", "HanwhaConfigEntry"]
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+__all__ = ["CONFIG_SCHEMA", "DOMAIN", "HanwhaConfigEntry"]
 
 _LOGGER = logging.getLogger(__name__)
 _NO_CONTROLS = "no_camera_controls"

@@ -3,7 +3,7 @@
   "name": "Hanwha Vision",
   "codeowners": ["@ianda-tech"],
   "config_flow": true,
-  "dependencies": ["ffmpeg", "media_source"],
+  "dependencies": ["ffmpeg", "http", "media_source"],
   "dhcp": [
     {
       "macaddress": "E43022*"
