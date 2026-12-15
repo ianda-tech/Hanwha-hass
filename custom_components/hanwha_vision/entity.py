@@ -6,6 +6,7 @@ import re
 from typing import Any
 from urllib.parse import urlparse
 
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import (
     CONNECTION_NETWORK_MAC,
     DeviceInfo,
@@ -49,6 +50,7 @@ class HanwhaEntity(Entity):
             entry,
             channel=channel,
             channel_device=channel_device,
+            hass=runtime.coordinator.hass,
         )
 
     async def async_added_to_hass(self) -> None:
@@ -68,6 +70,7 @@ def build_device_info(
     *,
     channel: int | None,
     channel_device: bool,
+    hass: Any = None,
 ) -> DeviceInfo:
     """Build the device registry entry for a camera, NVR, or NVR channel."""
     device = snapshot.device
@@ -76,32 +79,60 @@ def build_device_info(
     port = entry.data["port"]
     scheme = "https" if entry.data.get(CONF_USE_SSL) else "http"
     name = device.device_name or device.model or "Hanwha Vision"
+    if hass is None:
+        hass = getattr(entry, "hass", None)
     if channel_device and channel is not None:
-        return DeviceInfo(
-            identifiers={(DOMAIN, f"{parent}:{channel}")},
-            name=f"{name} channel {channel}",
-            manufacturer=MANUFACTURER,
-            model=device.model,
-            via_device=(DOMAIN, parent),
-        )
+        fields: dict[str, Any] = {
+            "identifiers": {(DOMAIN, f"{parent}:{channel}")},
+            "name": f"{name} channel {channel}",
+            "manufacturer": MANUFACTURER,
+            "model": device.model,
+        }
+        _attach_via(fields, hass, parent)
+        return DeviceInfo(**fields)
     connections: set[tuple[str, str]] = set()
     mac = _normalise_mac(device.mac_address) if snapshot.publish_mac else None
     if mac:
         connections.add((CONNECTION_NETWORK_MAC, mac))
-    via = (DOMAIN, snapshot.via_registry_id) if snapshot.via_registry_id else None
     configuration_url = _http_configuration_url(snapshot.configuration_url)
     if configuration_url is None:
         configuration_url = _http_configuration_url(f"{scheme}://{host}:{port}")
-    return DeviceInfo(
-        identifiers={(DOMAIN, parent)},
-        connections=connections,
-        manufacturer=MANUFACTURER,
-        model=device.model,
-        sw_version=device.firmware_version,
-        name=name,
-        configuration_url=configuration_url,
-        via_device=via,
-    )
+    fields = {
+        "identifiers": {(DOMAIN, parent)},
+        "connections": connections,
+        "manufacturer": MANUFACTURER,
+        "model": device.model,
+        "sw_version": device.firmware_version,
+        "name": name,
+        "configuration_url": configuration_url,
+    }
+    if snapshot.via_registry_id:
+        _attach_via(fields, hass, snapshot.via_registry_id)
+    return DeviceInfo(**fields)
+
+
+def _device_info_has_via_device_id() -> bool:
+    """Home Assistant 2026 stores the link as a device id, not a tuple."""
+    dataclass_fields = getattr(DeviceInfo, "__dataclass_fields__", None)
+    return bool(dataclass_fields and "via_device_id" in dataclass_fields)
+
+
+def _attach_via(fields: dict[str, Any], hass: Any, identifier: str) -> None:
+    """Link to a device that is already in the registry.
+
+    Passing ``via_device`` for a device that is not registered yet raises
+    on Home Assistant 2026.12. The parameter is deprecated; use the device
+    id when this core accepts it. Skip the link rather than fail the entity.
+    """
+    if hass is None:
+        return
+    device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, identifier)})
+    if device is None:
+        return
+    if _device_info_has_via_device_id():
+        fields["via_device_id"] = device.id
+        return
+    fields["via_device"] = (DOMAIN, identifier)
 
 
 def _set_proxy_configuration_url(hass, device_id: str) -> None:

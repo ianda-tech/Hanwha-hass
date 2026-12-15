@@ -106,7 +106,7 @@ class _Server:
     async def advanced(self, device_id: str):
         return None
 
-    def start_events(self, hass) -> None:
+    def start_events(self, hass, entry=None) -> None:
         return None
 
     def rtsp(self, device, secondary: bool = False) -> str:
@@ -202,6 +202,7 @@ async def test_wave_names_survive_reload_without_new_entities(
     assert server_url.startswith("http")
     assert "wave-server:srv-1" in server_url
     assert not server_url.startswith("rtsp")
+    assert by_name["Gate RTSP"].via_device_id == by_name["DARSO-KSDE-WAVE"].id
     registry = er.async_get(hass)
     main = registry.async_get_entity_id("camera", DOMAIN, "cam-rtsp_ch0_main")
     assert main is not None
@@ -261,17 +262,26 @@ def test_device_info_drops_a_stream_url() -> None:
 
 
 async def test_wave_event_poll_does_not_block_startup(hass: HomeAssistant) -> None:
-    """The event poll keeps running without holding Home Assistant startup."""
+    """The event poll is a config-entry background task, so startup does not wait."""
     server = WaveServer("192.0.2.5", port=7001, username="wave", password="secret")
+    seen: list[str] = []
+
+    class _Entry:
+        def async_create_background_task(self, hass_arg, target, name, eager_start=True):
+            seen.append(name)
+            return hass_arg.async_create_background_task(
+                target, name, eager_start=eager_start
+            )
 
     async def _poll() -> None:
         await asyncio.Event().wait()
 
     server._poll_events = _poll  # type: ignore[method-assign]
-    server.start_events(hass)
+    server.start_events(hass, _Entry())
     task = server._task
     try:
         await asyncio.wait_for(hass.async_block_till_done(), timeout=2)
+        assert seen == ["hanwha_vision_wave_events"]
         assert task is not None
         assert not task.done()
     finally:
@@ -279,3 +289,37 @@ async def test_wave_event_poll_does_not_block_startup(hass: HomeAssistant) -> No
         if task is not None:
             with suppress(asyncio.CancelledError):
                 await task
+
+
+async def test_unverified_ssl_context_is_built_off_the_loop() -> None:
+    """Loading the CA store for a Wave server does not run on the event loop."""
+    import ssl
+
+    server = WaveServer(
+        "192.0.2.5",
+        port=7001,
+        username="wave",
+        password="secret",
+        use_ssl=True,
+        verify_ssl=False,
+    )
+    loop = asyncio.get_running_loop()
+    calls: list[object] = []
+    original = loop.run_in_executor
+
+    def _spy(executor, func, *args):
+        calls.append(func)
+        return original(executor, func, *args)
+
+    loop.run_in_executor = _spy  # type: ignore[method-assign]
+    try:
+        context = await server._connector_ssl()
+        again = await server._connector_ssl()
+    finally:
+        loop.run_in_executor = original  # type: ignore[method-assign]
+    assert calls
+    assert isinstance(context, ssl.SSLContext)
+    assert again is context
+    assert await WaveServer(
+        "192.0.2.5", username="wave", password="secret", use_ssl=False
+    )._connector_ssl() is False

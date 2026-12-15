@@ -97,6 +97,7 @@ class StreamEndpoint:
     password: str | None = None
     token: str | None = None
     resolution: str | None = None
+    source_channel: int | None = None
 
 
 @dataclass(frozen=True)

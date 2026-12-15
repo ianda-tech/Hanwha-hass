@@ -10,6 +10,8 @@ from custom_components.hanwha_vision.hanwha_sunapi.parse import (
     wiseai_from_flat,
     wiseai_install_state,
 )
+import json
+from pathlib import Path
 
 
 def test_a_year_2000_stamp_is_the_camera_clock() -> None:
@@ -47,6 +49,32 @@ def test_xnf_a9014r_wiseai_is_built_in_when_no_app_is_listed() -> None:
     assert wiseai_install_state("XNF-A9014R", None) == "built_in"
     assert wiseai_install_state("XNO-A9084R", None) == "built_in"
     assert wiseai_install_state("DH-IPC-HDW3849H", None) == "not_installed"
+
+
+def test_pnd_a9082rv_wiseai_running_with_ellipsis_is_running() -> None:
+    """The camera web UI shows WiseAI 26.03.05 as Running... on Open SDK 25.02.25."""
+    payload = json.loads(
+        (Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "opensdk_pnd_a9082rv.json").read_text()
+    )
+    found = wiseai_from_flat(flatten(payload))
+    assert found is not None
+    assert found["status"] == "Running..."
+    assert found["version"] == "26.03.05"
+    assert found["app_id"] == "WiseAI"
+    assert found["status_kind"] == "running"
+    assert wiseai_install_state("PND-A9082RV", found) == "running"
+    assert wiseai_install_state("PND-A9082RV", None) == "built_in"
+    text = {
+        "AppName": "wiseai",
+        "Status": "Stop",
+        "Version": "26.03.05",
+    }
+    stopped = wiseai_from_flat(text)
+    assert stopped is not None
+    assert stopped["status_kind"] == "stopped"
+    assert wiseai_from_flat({"ApplicationName": "WiseAI", "AppStatus": "Install"})[
+        "status_kind"
+    ] == "stopped"
 
 
 def test_a_stopped_open_sdk_app_is_not_called_built_in() -> None:
