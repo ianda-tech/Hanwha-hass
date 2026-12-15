@@ -539,6 +539,10 @@
     "no_camera_controls": {
       "title": "Camera controls were not created",
       "description": "Allow configuration changes is on, but {model} did not return image or video-profile settings this integration can use. Diagnostics shows profile_count, capability_count and view_keys. The account may not be allowed to read attributes.cgi, or the response did not include ranges."
+    },
+    "secondary_not_lower": {
+      "title": "Secondary stream is not a lower resolution",
+      "description": "{name} keeps the primary and secondary profiles from the recorder. Secondary is {secondary}, which is not a lower resolution than primary {primary}. The streams were left in that order."
     }
   }
 }

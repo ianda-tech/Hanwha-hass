@@ -1,8 +1,8 @@
 """Which camera profile Wave uses for primary and secondary.
 
 Encoder index 0 is Wave's primary stream and index 1 is the secondary.
-Profile numbers are not assumed. If the secondary picture is larger than
-the primary, the two are swapped so main stays the high-resolution stream.
+The profile number is read from the stream URL. Wave's order is kept even
+when the secondary picture is not smaller than the primary.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 _PROFILE = re.compile(r"profile(?:=)?(\d+)", re.IGNORECASE)
+_CHANNEL_PROFILE = re.compile(r"/(\d+)/profile(\d+)", re.IGNORECASE)
 _RESOLUTION = re.compile(r"(\d+)\s*[xX*]\s*(\d+)")
 
 
@@ -25,6 +26,7 @@ class MappedStream:
     url: str | None
     profile_id: int | None
     pixels: int
+    source_channel: int | None = None
 
 
 def streams_from_wave(payload: Any) -> list[MappedStream]:
@@ -37,21 +39,36 @@ def streams_from_wave(payload: Any) -> list[MappedStream]:
                 continue
             found[mapped.role] = mapped
         for role, url in _named_urls(node).items():
-            if role in found and found[role].url:
-                continue
-            profile_id = profile_from_url(url)
             current = found.get(role)
+            source_channel, parsed_profile = channel_and_profile(url)
+            if current and current.profile_id is not None and parsed_profile is None:
+                continue
+            if current and current.url and parsed_profile is None:
+                continue
+            # A URL that names profile2 replaces a profile-less Wave proxy URL.
             found[role] = MappedStream(
                 role=role,
                 resolution=current.resolution if current else None,
                 url=url,
-                profile_id=profile_id if profile_id is not None else (
+                profile_id=parsed_profile if parsed_profile is not None else (
                     current.profile_id if current else None
                 ),
                 pixels=current.pixels if current else 0,
+                source_channel=source_channel if source_channel is not None else (
+                    current.source_channel if current else None
+                ),
             )
-    ordered = [found[role] for role in ("main", "sub") if role in found]
-    return _higher_on_main(ordered)
+    return [found[role] for role in ("main", "sub") if role in found]
+
+
+def channel_and_profile(url: str | None) -> tuple[int | None, int | None]:
+    """Sensor and profile from ``/0/profile2/media.smp``. Wave's order is kept."""
+    if not url:
+        return None, None
+    match = _CHANNEL_PROFILE.search(url)
+    if match:
+        return int(match.group(1)), int(match.group(2))
+    return None, profile_from_url(url)
 
 
 def profile_from_url(url: str | None) -> int | None:
@@ -74,18 +91,29 @@ def resolution_pixels(value: str | None) -> int:
     return int(match.group(1)) * int(match.group(2))
 
 
-def _higher_on_main(streams: list[MappedStream]) -> list[MappedStream]:
-    """Keep the larger picture on main when both resolutions are known."""
-    if len(streams) < 2:
-        return streams
-    main = next((item for item in streams if item.role == "main"), streams[0])
-    sub = next((item for item in streams if item.role == "sub"), streams[-1])
-    if main.pixels and sub.pixels and sub.pixels > main.pixels:
-        return [
-            MappedStream("main", sub.resolution, sub.url, sub.profile_id, sub.pixels),
-            MappedStream("sub", main.resolution, main.url, main.profile_id, main.pixels),
-        ]
-    return [main, sub]
+def secondary_not_lower(streams: list[MappedStream]) -> bool:
+    """True when Wave's secondary is not a smaller picture than its primary.
+
+    The streams are not reordered. Wave's primary and secondary names win.
+    """
+    main = next((item for item in streams if item.role == "main"), None)
+    sub = next((item for item in streams if item.role == "sub"), None)
+    if main is None or sub is None:
+        return False
+    return stream_balance_warning(main.resolution, sub.resolution) or (
+        bool(main.pixels and sub.pixels) and sub.pixels >= main.pixels
+    )
+
+
+def stream_balance_warning(
+    main_resolution: str | None, sub_resolution: str | None
+) -> bool:
+    """True when both sizes are known and secondary is not the smaller one."""
+    main_pixels = resolution_pixels(main_resolution)
+    sub_pixels = resolution_pixels(sub_resolution)
+    if not main_pixels or not sub_pixels:
+        return False
+    return sub_pixels >= main_pixels
 
 
 def _documents(payload: Any) -> list[dict[str, Any]]:
@@ -168,10 +196,18 @@ def _row(item: dict[str, Any]) -> MappedStream | None:
     url = item.get("url") or item.get("streamUrl") or item.get("rtspUrl")
     if not isinstance(url, str):
         url = None
-    profile_id = profile_from_url(url)
+    source_channel, parsed_profile = channel_and_profile(url)
+    profile_id = parsed_profile
     if profile_id is None and str(item.get("profile") or item.get("profileId") or "").isdigit():
         profile_id = int(item.get("profile") or item.get("profileId"))
-    return MappedStream(role, resolution, url, profile_id, resolution_pixels(resolution))
+    return MappedStream(
+        role,
+        resolution,
+        url,
+        profile_id,
+        resolution_pixels(resolution),
+        source_channel,
+    )
 
 
 def _json_object(value: str) -> Any:
