@@ -15,6 +15,8 @@ The newest entry is the version in `custom_components/hanwha_vision/manifest.jso
 - SUNAPI timeline search for a camera or NVR that is not behind a configured Wave server, with ffmpeg remuxing the RTSP playback.
 - An **Export recording clip** action that saves an MP4 into the Home Assistant media folder.
 - A `recording` attribute on the last-event sensor.
+- Zone and line names from the camera configuration and from Wave analytics. A line called Gate Line on the Driveway camera is `Driveway Line Crossing - Gate Line`. An unnamed line stays `Line 1`. The entity id does not change when the name does.
+- An administrator sidebar, **Hanwha cameras**, and a device link that open each camera or Wave server web page through Home Assistant. The camera password stays on the server.
 
 ## [2.1.0] - 2026-12-15
 

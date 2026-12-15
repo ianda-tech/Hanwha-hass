@@ -89,12 +89,14 @@ def ensure_server_device(hass, entry, server_id: str, name: str, configuration_u
             name=name,
             manufacturer="Hanwha Vision",
             model="Wisenet Wave",
-            configuration_url=configuration_url,
         )
-        return
-    dev_reg.async_update_device(device.id, add_config_entry_id=entry.entry_id)
-    if device.name != name:
-        dev_reg.async_update_device(device.id, name=name)
+    else:
+        dev_reg.async_update_device(device.id, add_config_entry_id=entry.entry_id)
+        if device.name != name:
+            dev_reg.async_update_device(device.id, name=name)
+    from .entity import _set_proxy_configuration_url
+
+    _set_proxy_configuration_url(hass, server_registry_id(server_id))
 
 
 def sync_camera_device(hass, snapshot) -> None:

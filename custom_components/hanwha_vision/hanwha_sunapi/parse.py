@@ -23,7 +23,11 @@ _POLICY_FIELD = re.compile(
 )
 _LINE_NAME = re.compile(r"^channel\.(\d+)\.line\.(\d+)\.name$", re.IGNORECASE)
 _AREA_NAME = re.compile(
-    r"^channel\.(\d+)\.(?:definedarea|area)\.(\d+)\.name$",
+    r"^channel\.(\d+)\.(?:definedarea|area|roi|loitering|entering|exiting|appearing|ivaarea)\.(\d+)\.name$",
+    re.IGNORECASE,
+)
+_OBJECT_AREA_NAME = re.compile(
+    r"^channel\.(\d+)\.(?:objectdetection|detectionarea)\.(?:roi\.)?(\d+)\.name$",
     re.IGNORECASE,
 )
 _ALARM = re.compile(r"alarm(input|output)\.(\d+)", re.IGNORECASE)
@@ -379,7 +383,14 @@ def rules_from_flat(flat: dict[str, str]) -> list[AnalyticsRule]:
             mode_key = f"channel.{channel}.definedarea.{rule_id}.mode"
             alt_key = f"channel.{channel}.area.{rule_id}.mode"
             mode = modes.get(mode_key) or modes.get(alt_key) or ""
-            kind = _MODE_KIND.get(_compact_mode(mode), "intrusion")
+            token = key.split(".")[2].lower()
+            default = {
+                "loitering": "loitering",
+                "entering": "enter",
+                "exiting": "exit",
+                "appearing": "appear",
+            }.get(token, "intrusion")
+            kind = _MODE_KIND.get(_compact_mode(mode), default)
             if "tailgat" in value.lower():
                 kind = "tailgating"
             rules.append(
@@ -387,7 +398,31 @@ def rules_from_flat(flat: dict[str, str]) -> list[AnalyticsRule]:
                     channel=channel, kind=kind, rule_id=rule_id, name=value.strip()
                 )
             )
-    return rules
+            continue
+        detected = _OBJECT_AREA_NAME.match(key)
+        if detected:
+            rules.append(
+                AnalyticsRule(
+                    channel=int(detected.group(1)),
+                    kind="person",
+                    rule_id=detected.group(2),
+                    name=value.strip(),
+                )
+            )
+    return _unique_rules(rules)
+
+
+def _unique_rules(rules: list[AnalyticsRule]) -> list[AnalyticsRule]:
+    """Keep the first named rule for each channel, kind and index."""
+    seen: set[tuple[int, str, str]] = set()
+    unique: list[AnalyticsRule] = []
+    for rule in rules:
+        key = (rule.channel, rule.kind, rule.rule_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(rule)
+    return unique
 
 
 def alarms_from_flat(flat: dict[str, str]) -> tuple[list[int], list[int]]:

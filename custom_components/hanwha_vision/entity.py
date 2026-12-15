@@ -12,7 +12,7 @@ from homeassistant.helpers.device_registry import (
 )
 from homeassistant.helpers.entity import Entity
 
-from .const import CONF_USE_SSL, DOMAIN, MANUFACTURER
+from .const import DOMAIN, MANUFACTURER
 from .hanwha_sunapi.models import DeviceSnapshot
 from .runtime import HanwhaConfigEntry
 
@@ -50,6 +50,11 @@ class HanwhaEntity(Entity):
             channel_device=channel_device,
         )
 
+    async def async_added_to_hass(self) -> None:
+        """Point the device page at the proxied web UI."""
+        await super().async_added_to_hass()
+        _set_proxy_configuration_url(self.hass, self._identifier)
+
     @property
     def available(self) -> bool:
         """Entities follow the last coordinator refresh."""
@@ -66,9 +71,6 @@ def build_device_info(
     """Build the device registry entry for a camera, NVR, or NVR channel."""
     device = snapshot.device
     parent = _identifier(snapshot, entry)
-    host = entry.data["host"]
-    port = entry.data["port"]
-    scheme = "https" if entry.data.get(CONF_USE_SSL) else "http"
     name = device.device_name or device.model or "Hanwha Vision"
     if channel_device and channel is not None:
         return DeviceInfo(
@@ -90,9 +92,24 @@ def build_device_info(
         model=device.model,
         sw_version=device.firmware_version,
         name=name,
-        configuration_url=snapshot.configuration_url or f"{scheme}://{host}:{port}",
         via_device=via,
     )
+
+
+def _set_proxy_configuration_url(hass, device_id: str) -> None:
+    """Use a full Home Assistant URL. A bare path is rejected by the registry."""
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.helpers.network import NoURLAvailableError, get_url
+
+    try:
+        base = get_url(hass, allow_internal=True, allow_ip=True)
+    except NoURLAvailableError:
+        return
+    url = f"{base}/api/hanwha_vision/proxy/{device_id}/"
+    dev_reg = dr.async_get(hass)
+    device = dev_reg.async_get_device(identifiers={(DOMAIN, device_id)})
+    if device is not None and device.configuration_url != url:
+        dev_reg.async_update_device(device.id, configuration_url=url)
 
 
 def _identifier(snapshot: DeviceSnapshot, entry: HanwhaConfigEntry) -> str:

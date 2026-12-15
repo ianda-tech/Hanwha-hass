@@ -20,6 +20,33 @@ _DIRECT = {
 }
 
 
+def rules_from_analytics(payload: Any) -> list[tuple[str, str, str]]:
+    """Return kind, rule id and configured name from a Wave analytics document."""
+    rows = payload if isinstance(payload, list) else []
+    if isinstance(payload, dict):
+        rows = payload.get("rules") or payload.get("items") or payload.get("reply") or []
+    found: list[tuple[str, str, str]] = []
+    if not isinstance(rows, list):
+        return found
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        name = row.get("name") or row.get("ruleName")
+        if not isinstance(name, str) or not name.strip():
+            continue
+        rule_id = str(row.get("id") or row.get("ruleId") or row.get("index") or "")
+        if not rule_id:
+            continue
+        kind_text = str(row.get("type") or row.get("eventType") or name)
+        kinds = _kinds(
+            "".join(character for character in kind_text.lower() if character.isalnum()),
+            kind_text,
+        )
+        kind = next((item for item in kinds if item != "unknown"), "line_crossing")
+        found.append((kind, rule_id, name.strip()))
+    return found
+
+
 def events_from_wave_records(
     records: list[Any], *, channel: int = 0
 ) -> list[HanwhaEvent]:

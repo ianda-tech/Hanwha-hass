@@ -503,13 +503,27 @@ class SunapiClient:
         return wiseai_from_flat(result.flat)
 
     async def _read_rules(self) -> list:
-        result = await self.request(
-            "eventsources.cgi",
-            submenu="videoanalysis2",
-            action="view",
-            permission_error_on_401=True,
-        )
-        rules = rules_from_flat(result.flat)
+        rules = []
+        for submenu, params in (
+            ("videoanalysis2", None),
+            ("videoanalysis", None),
+            ("objectdetection", {"Channel": 0}),
+        ):
+            try:
+                result = await self.request(
+                    "eventsources.cgi",
+                    submenu=submenu,
+                    action="view",
+                    params=params,
+                    permission_error_on_401=True,
+                )
+            except (
+                SunapiPermissionError,
+                SunapiUnsupportedError,
+                SunapiResponseError,
+            ):
+                continue
+            rules.extend(rules_from_flat(result.flat))
         return rules
 
     async def _read_alarms(self) -> tuple[list[int], list[int]]:

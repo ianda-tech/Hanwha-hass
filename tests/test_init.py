@@ -330,7 +330,7 @@ async def test_transient_detection_auto_off_and_ignores_snapshot(
     )
     assert hass.states.get(entity).state == STATE_OFF
     assert hass.states.get(rule).state == STATE_OFF
-    assert "object detection" in hass.states.get(rule).attributes["friendly_name"].lower()
+    assert "person" in hass.states.get(rule).attributes["friendly_name"].lower()
 
     listener.apply([person], trigger=True)
     await hass.async_block_till_done()

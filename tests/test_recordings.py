@@ -46,6 +46,7 @@ def test_wave_footage_and_events_become_labelled_clips() -> None:
         ]
     )
     assert events[0].kind == "person"
+    assert "Front Yard" in events[0].label()
     timeline = clips_from_sunapi_timeline(
         {
             "Channel.0.Result.0.StartTime": "2026-12-15T03:02:00Z",

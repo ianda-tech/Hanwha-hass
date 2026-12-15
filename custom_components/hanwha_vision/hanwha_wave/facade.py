@@ -17,7 +17,7 @@ from ..hanwha_sunapi.errors import (
 from ..hanwha_sunapi.fallback import fallback_capabilities
 from ..hanwha_sunapi.models import AnalyticsRule, DeviceInfo, DeviceSnapshot, StreamEndpoint, VideoProfile
 from .client import WaveDevice, WaveServer
-from .events import events_from_wave_records
+from .events import events_from_wave_records, rules_from_analytics
 from .settings import advanced_to_capabilities
 from ..wave_names import camera_name, usable_model, wave_registry_id
 
@@ -55,11 +55,16 @@ class WaveCameraClient:
     async def collect_snapshot(self) -> DeviceSnapshot:
         """Prefer the camera's own SUNAPI snapshot, with Wave streams and names."""
         await self._refresh_device()
+        extra_rules = await self._wave_rules()
         if self.sunapi is not None:
             snapshot = await self.sunapi.collect_snapshot()
             self.collection_warnings = list(getattr(self.sunapi, "collection_warnings", []))
             self.attributes_report = list(getattr(self.sunapi, "attributes_report", []))
-            return self._as_wave_camera(snapshot, streams=_wave_streams(self.wave, self.device))
+            return self._as_wave_camera(
+                snapshot,
+                streams=_wave_streams(self.wave, self.device),
+                extra_rules=extra_rules,
+            )
         views, capabilities = {}, {}
         try:
             document = await self.wave.advanced(self.device.device_id)
@@ -89,8 +94,24 @@ class WaveCameraClient:
                 views=views,
                 capabilities=capabilities,
                 capability_source=source,
-            )
+            ),
+            extra_rules=extra_rules,
         )
+
+    async def _wave_rules(self) -> list:
+        analytics = getattr(self.wave, "analytics", None)
+        if analytics is None:
+            return []
+        try:
+            payload = await analytics(self.device.device_id)
+        except (ConnectionError, TimeoutError, OSError):
+            return []
+        from ..hanwha_sunapi.models import AnalyticsRule
+
+        return [
+            AnalyticsRule(channel=0, kind=kind, rule_id=rule_id, name=name)
+            for kind, rule_id, name in rules_from_analytics(payload)
+        ]
 
     async def _refresh_device(self) -> None:
         refresh = getattr(self.wave, "refresh_device", None)
@@ -104,14 +125,26 @@ class WaveCameraClient:
             self.device = updated
             self.host = updated.host or self.host
 
-    def _as_wave_camera(self, snapshot: DeviceSnapshot, streams: list[StreamEndpoint] | None = None) -> DeviceSnapshot:
+    def _as_wave_camera(
+        self,
+        snapshot: DeviceSnapshot,
+        streams: list[StreamEndpoint] | None = None,
+        extra_rules: list | None = None,
+    ) -> DeviceSnapshot:
         """Name and identify the camera from the Wave resource, not the camera."""
         device = snapshot.device
         model = usable_model(self.device.model, device.model)
         name = camera_name(self.device.name, model, device.device_name)
         url = _camera_url(self.device)
         profiles = snapshot.profiles
-        rules = snapshot.rules
+        rules = list(snapshot.rules)
+        seen = {(rule.channel, rule.kind, rule.rule_id) for rule in rules}
+        for rule in extra_rules or []:
+            key = (rule.channel, rule.kind, rule.rule_id)
+            if key in seen:
+                continue
+            seen.add(key)
+            rules.append(rule)
         if not device.is_nvr:
             profiles = [_on_channel_zero(profile) for profile in profiles]
             rules = [_rule_on_channel_zero(rule) for rule in rules]

@@ -25,16 +25,22 @@ class RecordingClip:
     start: datetime
     end: datetime
     kind: str
+    rule_name: str | None = None
 
     @property
     def duration_seconds(self) -> int:
         return max(0, int((self.end - self.start).total_seconds()))
 
     def label(self) -> str:
-        """Time, kind, and duration for the Media panel."""
+        """Time, zone name, and duration for the Media panel."""
+        from .names import human_rule_name
+
         clock = self.start.astimezone(timezone.utc).strftime("%H:%M")
-        kind = self.kind.replace("_", " ").capitalize()
-        return f"{clock} · {kind} · {_duration_label(self.duration_seconds)}"
+        if self.kind == "recording" and not self.rule_name:
+            title = "Recording"
+        else:
+            title = human_rule_name(self.kind, self.rule_name)
+        return f"{clock} · {title} · {_duration_label(self.duration_seconds)}"
 
 
 @dataclass(frozen=True)
@@ -147,8 +153,14 @@ def clips_from_wave_events(records: list[Any]) -> list[RecordingClip]:
         if event.kind == "unknown" or event.occurred_at is None:
             continue
         start = event.occurred_at
+        rule_name = event.attributes.get("rule_name")
         clips.append(
-            RecordingClip(start=start, end=start + timedelta(seconds=15), kind=event.kind)
+            RecordingClip(
+                start=start,
+                end=start + timedelta(seconds=15),
+                kind=event.kind,
+                rule_name=rule_name if isinstance(rule_name, str) else None,
+            )
         )
     return clips
 

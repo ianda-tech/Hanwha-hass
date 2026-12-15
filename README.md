@@ -73,6 +73,14 @@ Each clip shows the time, the kind (recording, motion, person, line crossing, an
 
 The action **Export recording clip** writes the same MP4 into `media/hanwha_vision/`. The last-event sensor has a `recording` attribute with a media-source link covering a short window around that event.
 
+A line, area, or detection zone uses the name configured on the camera or in Wave. The Driveway camera's line called Gate Line is `Driveway Line Crossing - Gate Line`. A line with no name is `Line 1`. Reloading picks up a renamed zone. The entity id stays on the rule index, so the entity id does not change.
+
+## Camera web pages
+
+Administrators get a **Hanwha cameras** item in the sidebar. It lists each camera and the Wave server. Each device page also has a link, **Visit**, which opens the same place. The address is `/api/hanwha_vision/proxy/<device>/`. Home Assistant signs the camera in with digest authentication, or sends the Wave session token, and rewrites links so they stay on Home Assistant. Only hosts that belong to a configured camera or server are forwarded.
+
+On the XNO-A9084R, XNF-A9014R, XNF-A9014RV, PND-A9082RV and XND-A9084RV, the SUNAPI web pages are ordinary HTML. WiseAI and the other setup forms can be changed through the proxy. The plugin video player on those pages does not play, because it expects to talk to the camera directly. A Dahua camera that Wave is recording is forwarded only when Wave stored an account for it, and pages that require that vendor's plugin or a fixed camera address will not work fully. The Wave server's own web app often asks for its password again in the browser. That password is not filled in by the integration. The recordings browser does not need that login.
+
 This picture is an illustration, not a screenshot.
 
 ## Why some cameras have more entities

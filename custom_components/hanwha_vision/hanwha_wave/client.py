@@ -267,6 +267,18 @@ class WaveServer:
                 return payload
         return None
 
+    async def analytics(self, device_id: str) -> Any:
+        """Configured analytics rules, when the server exposes them."""
+        for path in (
+            f"/rest/v3/devices/{device_id}/analytics",
+            f"/rest/v2/devices/{device_id}/analytics",
+            f"/ec2/analytics?cameraId={device_id}",
+        ):
+            payload = await self._get_json(path)
+            if payload:
+                return payload
+        return None
+
     async def bookmarks(self, device_id: str) -> Any:
         """Bookmarks for one camera, from the REST or legacy ec2 path."""
         for path in (
