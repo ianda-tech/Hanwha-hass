@@ -62,6 +62,11 @@ _PROFILE_PLAIN = frozenset(
 )
 _WISESTREAM = frozenset({"Mode"})
 
+_DATE = frozenset(
+    {"SyncType", "LocalTime", "UTCTime", "NTPURLList", "POSIXTimeZone", "DSTEnable"}
+)
+_APP_CONTROL = frozenset({"AppID", "Mode"})
+
 WRITABLE: dict[tuple[str, str, str], frozenset[str]] = {
     ("image.cgi", "camera", "set"): _IMAGE_CAMERA,
     ("image.cgi", "imageenhancements", "set"): _IMAGE_ENHANCEMENTS,
@@ -72,6 +77,8 @@ WRITABLE: dict[tuple[str, str, str], frozenset[str]] = {
     ("image.cgi", "flip", "set"): _IMAGE_FLIP,
     ("media.cgi", "videoprofile", "update"): _PROFILE_PLAIN,
     ("media.cgi", "wisestream", "set"): _WISESTREAM,
+    ("system.cgi", "date", "set"): _DATE,
+    ("opensdk.cgi", "apps", "control"): _APP_CONTROL,
 }
 
 _ADDRESSING = frozenset({"Channel", "Profile"})

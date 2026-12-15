@@ -176,24 +176,27 @@ def test_attribute_diagnostics_drop_secrets_and_stay_on_host() -> None:
     assert _same_host(current, "http://evil.example/attributes", "192.0.2.10") is None
 
 
-def test_rule_names_are_human_and_do_not_repeat_the_kind() -> None:
+def test_rule_names_use_the_configured_zone_and_keep_the_index() -> None:
     """Placeholders and camel case from the driveway camera."""
-    assert human_rule_name("motion", "Motion") == "Motion zone"
+    assert human_rule_name("motion", "Motion") == "Motion"
     assert (
         human_rule_name("person", "ObjectDetectionRule-0", sub_type="ObjectDetection")
-        == "Person object detection"
+        == "Person - Object Detection"
     )
     assert (
         human_rule_name("vehicle", "ObjectDetectionRule-0", sub_type="ObjectDetection")
-        == "Vehicle object detection"
+        == "Vehicle - Object Detection"
     )
-    assert human_rule_name("intrusion", "name1") == "Intrusion zone"
-    assert human_rule_name("tailgating", "name1") == "Tailgating zone"
-    assert human_rule_name("line_crossing", "FrontYard") == "Line crossing Front Yard"
+    assert human_rule_name("intrusion", "name1", rule_id="1") == "Area 1"
+    assert human_rule_name("tailgating", "name1", rule_id="2") == "Line 2"
+    assert human_rule_name("line_crossing", "FrontYard") == "Line Crossing - Front Yard"
+    assert human_rule_name(
+        "line_crossing", "Gate Line", camera_name="Driveway", rule_id="1"
+    ) == "Driveway Line Crossing - Gate Line"
     assert (
         human_rule_name("person", "South", sub_type="ObjectCounting")
-        == "Person count South"
+        == "Person count - South"
     )
     assert human_rule_name("person", "North", sub_type="ObjectCounting") == (
-        "Person count North"
+        "Person count - North"
     )

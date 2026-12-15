@@ -20,6 +20,33 @@ _DIRECT = {
 }
 
 
+def rules_from_analytics(payload: Any) -> list[tuple[str, str, str]]:
+    """Return kind, rule id and configured name from a Wave analytics document."""
+    rows = payload if isinstance(payload, list) else []
+    if isinstance(payload, dict):
+        rows = payload.get("rules") or payload.get("items") or payload.get("reply") or []
+    found: list[tuple[str, str, str]] = []
+    if not isinstance(rows, list):
+        return found
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        name = row.get("name") or row.get("ruleName")
+        if not isinstance(name, str) or not name.strip():
+            continue
+        rule_id = str(row.get("id") or row.get("ruleId") or row.get("index") or "")
+        if not rule_id:
+            continue
+        kind_text = str(row.get("type") or row.get("eventType") or name)
+        kinds = _kinds(
+            "".join(character for character in kind_text.lower() if character.isalnum()),
+            kind_text,
+        )
+        kind = next((item for item in kinds if item != "unknown"), "line_crossing")
+        found.append((kind, rule_id, name.strip()))
+    return found
+
+
 def events_from_wave_records(
     records: list[Any], *, channel: int = 0
 ) -> list[HanwhaEvent]:
@@ -114,15 +141,7 @@ def _explicit_off(record: dict[str, Any], params: dict[str, Any]) -> bool:
 
 
 def _time(record: dict[str, Any]) -> datetime | None:
+    from ..hanwha_sunapi.timeparse import parse_event_time
+
     raw = record.get("eventTimestampUsec") or record.get("timestamp") or record.get("eventTimestamp")
-    if raw in (None, ""):
-        return None
-    try:
-        number = float(raw)
-    except (TypeError, ValueError):
-        return None
-    if number > 10_000_000_000_000:
-        number = number / 1_000_000
-    elif number > 10_000_000_000:
-        number = number / 1000
-    return datetime.fromtimestamp(number, tz=timezone.utc)
+    return parse_event_time(raw)

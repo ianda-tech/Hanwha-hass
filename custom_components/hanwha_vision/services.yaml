@@ -1,0 +1,41 @@
+export_clip:
+  name: Export recording clip
+  description: Save a recording between two times into the Home Assistant media folder. Clips longer than 15 minutes are refused.
+  fields:
+    entity_id:
+      name: Camera
+      description: A Hanwha Vision camera entity.
+      required: true
+      selector:
+        entity:
+          integration: hanwha_vision
+          domain: camera
+    start:
+      name: Start
+      description: When the clip starts.
+      required: true
+      selector:
+        datetime:
+    end:
+      name: End
+      description: When the clip ends.
+      required: true
+      selector:
+        datetime:
+
+sync_time:
+  name: Sync time
+  description: Set a camera or NVR clock to Home Assistant's time, match its time zone, and turn on NTP. The Wave server clock is not changed.
+  fields:
+    entity_id:
+      name: Camera
+      description: Any entity on the camera or NVR.
+      required: true
+      selector:
+        entity:
+          integration: hanwha_vision
+    ntp_server:
+      name: NTP server
+      description: Leave blank to use the Wave server on a Wave camera, or pool.ntp.org otherwise.
+      selector:
+        text:

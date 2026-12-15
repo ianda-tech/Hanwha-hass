@@ -1,0 +1,11 @@
+{
+  "Apps": {
+    "0": {
+      "ApplicationName": "WiseAI",
+      "Model": "-",
+      "Version": "26.03.05",
+      "Priority": "High (Default)",
+      "Status": "Running..."
+    }
+  }
+}

@@ -7,6 +7,7 @@ import logging
 from homeassistant.config_entries import ConfigEntryDisabler
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
@@ -26,6 +27,7 @@ from .listener import HanwhaEventListener
 from .runtime import CameraBinding, HanwhaConfigEntry, HanwhaRuntimeData
 from .entity_migration import (
     ensure_server_device,
+    migrate_profile_control_ids,
     migrate_serial_entities,
     remember_server,
     retire_extra_wave_channels,
@@ -34,10 +36,76 @@ from .hanwha_wave.client import WaveServer
 from .hanwha_wave.facade import WaveCameraClient, open_sunapi
 from .wave_names import camera_record, matching_resources, normalise_mac, server_registry_id, shared_addresses
 
-__all__ = ["DOMAIN", "HanwhaConfigEntry"]
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+__all__ = ["CONFIG_SCHEMA", "DOMAIN", "HanwhaConfigEntry"]
 
 _LOGGER = logging.getLogger(__name__)
 _NO_CONTROLS = "no_camera_controls"
+_STREAM_BALANCE = "secondary_not_lower"
+
+
+async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+    """Register the clip proxy and the export action."""
+    from homeassistant.exceptions import HomeAssistantError
+    from homeassistant.util import dt as dt_util
+
+    from homeassistant.components.frontend import async_register_built_in_panel
+
+    from .clip_view import RecordingClipView, export_clip_file
+    from .proxy import CameraProxyView, CameraUiView
+
+    hass.http.register_view(RecordingClipView())
+    hass.http.register_view(CameraUiView())
+    hass.http.register_view(CameraProxyView())
+    async_register_built_in_panel(
+        hass,
+        "iframe",
+        sidebar_title="Hanwha cameras",
+        sidebar_icon="mdi:cctv",
+        frontend_url_path="hanwha-vision",
+        config={"url": "/api/hanwha_vision/ui"},
+        require_admin=True,
+    )
+
+    async def _export(call) -> None:
+        start = dt_util.as_utc(call.data["start"])
+        end = dt_util.as_utc(call.data["end"])
+        if end <= start:
+            raise HomeAssistantError("The clip end must be after the start.")
+        path = await export_clip_file(hass, call.data["entity_id"], start, end)
+        _LOGGER.info("Saved a Hanwha Vision clip to the media folder")
+        _LOGGER.debug("Clip path %s", path)
+
+    async def _sync_time(call) -> None:
+        from homeassistant.helpers import entity_registry as er
+
+        from .button import sync_camera_clock
+
+        entity = er.async_get(hass).async_get(call.data["entity_id"])
+        if entity is None or not entity.config_entry_id:
+            raise HomeAssistantError("Choose a Hanwha Vision camera.")
+        entry = hass.config_entries.async_get_entry(entity.config_entry_id)
+        runtime = getattr(entry, "runtime_data", None)
+        if runtime is None:
+            raise HomeAssistantError("That camera is not connected.")
+        unique = entity.unique_id or ""
+        for binding in runtime.cameras:
+            from .entity import _identifier
+
+            ident = _identifier(binding.coordinator.data, entry)
+            if unique.startswith(ident):
+                await sync_camera_clock(
+                    hass, binding.client, call.data.get("ntp_server") or None
+                )
+                binding.listener.clock_out_of_sync = False
+                binding.listener._clock_issue(False)
+                return
+        raise HomeAssistantError("That entity is not a Hanwha Vision camera.")
+
+    hass.services.async_register(DOMAIN, "export_clip", _export)
+    hass.services.async_register(DOMAIN, "sync_time", _sync_time)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: HanwhaConfigEntry) -> bool:
@@ -48,6 +116,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HanwhaConfigEntry) -> bo
         cameras = [await _async_sunapi_camera(hass, entry)]
         wave = None
     entry.runtime_data = HanwhaRuntimeData(cameras=cameras, wave=wave)
+    migrate_profile_control_ids(hass, entry)
     entry.async_on_unload(entry.add_update_listener(_async_reload))
     try:
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -60,12 +129,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: HanwhaConfigEntry) -> bo
     for binding in cameras:
         binding.listener.async_start()
     _report_controls(hass, entry)
+    _report_stream_balance(hass, entry)
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HanwhaConfigEntry) -> bool:
     """Stop the stream and unload entities."""
     ir.async_delete_issue(hass, DOMAIN, f"{_NO_CONTROLS}_{entry.entry_id}")
+    _clear_stream_balance(hass, entry)
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         for binding in entry.runtime_data.cameras:
@@ -242,6 +313,69 @@ def _report_controls(hass: HomeAssistant, entry: HanwhaConfigEntry) -> None:
         )
         return
     ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+
+def _report_stream_balance(hass: HomeAssistant, entry: HanwhaConfigEntry) -> None:
+    """Hint when Wave's secondary is not a smaller picture. Do not swap it."""
+    from .hanwha_wave.streams import stream_balance_warning
+
+    for binding in entry.runtime_data.cameras:
+        snapshot = binding.coordinator.data
+        if snapshot is None:
+            continue
+        by_channel: dict[int, dict[str, object]] = {}
+        for stream in snapshot.streams:
+            by_channel.setdefault(stream.channel, {})[stream.role] = stream
+        camera_key = (
+            getattr(snapshot, "registry_id", None)
+            or snapshot.device.unique_id
+            or "camera"
+        )
+        name = snapshot.device.device_name or snapshot.device.model or "Camera"
+        for channel, roles in by_channel.items():
+            issue_id = f"{_STREAM_BALANCE}_{entry.entry_id}_{camera_key}_{channel}"
+            main = roles.get("main")
+            sub = roles.get("sub")
+            if main is None or sub is None or not stream_balance_warning(
+                getattr(main, "resolution", None), getattr(sub, "resolution", None)
+            ):
+                ir.async_delete_issue(hass, DOMAIN, issue_id)
+                continue
+            ir.async_create_issue(
+                hass,
+                DOMAIN,
+                issue_id,
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key=_STREAM_BALANCE,
+                translation_placeholders={
+                    "name": name,
+                    "primary": getattr(main, "resolution", None) or "unknown",
+                    "secondary": getattr(sub, "resolution", None) or "unknown",
+                },
+            )
+
+
+def _clear_stream_balance(hass: HomeAssistant, entry: HanwhaConfigEntry) -> None:
+    runtime = getattr(entry, "runtime_data", None)
+    if runtime is None:
+        return
+    for binding in runtime.cameras:
+        snapshot = binding.coordinator.data
+        if snapshot is None:
+            continue
+        camera_key = (
+            getattr(snapshot, "registry_id", None)
+            or snapshot.device.unique_id
+            or "camera"
+        )
+        channels = {stream.channel for stream in snapshot.streams}
+        for channel in channels:
+            ir.async_delete_issue(
+                hass,
+                DOMAIN,
+                f"{_STREAM_BALANCE}_{entry.entry_id}_{camera_key}_{channel}",
+            )
 
 
 async def _async_reload(hass: HomeAssistant, entry: HanwhaConfigEntry) -> None:

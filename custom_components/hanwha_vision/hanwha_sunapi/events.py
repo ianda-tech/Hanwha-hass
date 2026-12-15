@@ -706,18 +706,9 @@ def _header_end(buffer: bytearray, start: int) -> tuple[int | None, int | None]:
 
 
 def _parse_time(value: Any) -> datetime | None:
-    if value is None or value == "":
-        return None
-    text = str(value).strip()
-    if text.endswith("Z"):
-        text = text[:-1] + "+00:00"
-    try:
-        parsed = datetime.fromisoformat(text)
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        return parsed.replace(tzinfo=timezone.utc)
-    return parsed
+    from .timeparse import parse_event_time
+
+    return parse_event_time(value)
 
 
 def _as_bool(value: Any) -> bool | None:

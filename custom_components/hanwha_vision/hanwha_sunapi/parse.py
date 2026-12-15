@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET
 from typing import Any
+from yarl import URL
 
 from .models import (
     AnalyticsRule,
@@ -23,7 +24,11 @@ _POLICY_FIELD = re.compile(
 )
 _LINE_NAME = re.compile(r"^channel\.(\d+)\.line\.(\d+)\.name$", re.IGNORECASE)
 _AREA_NAME = re.compile(
-    r"^channel\.(\d+)\.(?:definedarea|area)\.(\d+)\.name$",
+    r"^channel\.(\d+)\.(?:definedarea|area|roi|loitering|entering|exiting|appearing|ivaarea)\.(\d+)\.name$",
+    re.IGNORECASE,
+)
+_OBJECT_AREA_NAME = re.compile(
+    r"^channel\.(\d+)\.(?:objectdetection|detectionarea)\.(?:roi\.)?(\d+)\.name$",
     re.IGNORECASE,
 )
 _ALARM = re.compile(r"alarm(input|output)\.(\d+)", re.IGNORECASE)
@@ -335,18 +340,109 @@ def policies_from_flat(flat: dict[str, str]) -> list[ProfilePolicy]:
     return policies
 
 
-def stream_uri_from_flat(flat: dict[str, str], text: str) -> str | None:
-    """Return the first ``rtsp://`` URI in a streamuri response."""
+def stream_uri_from_flat(
+    flat: dict[str, str],
+    text: str,
+    *,
+    channel: int | None = None,
+    profile_id: int | None = None,
+) -> str | None:
+    """Return the RTSP URI for the requested profile.
+
+    A camera sometimes lists every profile in one response. The first URI is
+    then the main profile, and the sub stream would play the wrong one.
+    """
+    wanted: list[str] = []
+    others: list[str] = []
     for key, value in flat.items():
+        if not value.lower().startswith("rtsp:"):
+            continue
         leaf = key.rsplit(".", 1)[-1].lower()
-        if leaf in {"uri", "streamuri"} and value.lower().startswith("rtsp:"):
-            return value
-        if value.lower().startswith("rtsp:"):
-            return value
+        if leaf not in {"uri", "streamuri"} and "uri" not in leaf:
+            continue
+        if _key_matches_profile(key, channel, profile_id) or (
+            profile_id is not None and f"profile{profile_id}" in value.lower()
+        ):
+            wanted.append(value)
+        else:
+            others.append(value)
+    if wanted:
+        return wanted[0]
+    if profile_id is None and others:
+        return others[0]
     for token in text.split():
-        if token.lower().startswith("rtsp:"):
+        if token.lower().startswith("rtsp:") and (
+            profile_id is None or f"profile{profile_id}" in token.lower()
+        ):
             return token.strip()
+    if profile_id is None and others:
+        return others[0]
     return None
+
+
+def _key_matches_profile(key: str, channel: int | None, profile_id: int | None) -> bool:
+    if profile_id is None:
+        return False
+    lowered = key.lower()
+    if f"profile.{profile_id}." not in lowered and not lowered.endswith(
+        f"profile.{profile_id}"
+    ):
+        return False
+    if channel is None:
+        return True
+    return f"channel.{channel}." in lowered
+
+
+def canonical_rtsp(
+    host: str,
+    channel: int,
+    profile_id: int,
+    *,
+    multi: bool,
+    nvr: bool,
+    port: int = 554,
+) -> str:
+    """Build the RTSP path Hanwha documents for this profile.
+
+    A single sensor uses ``/profileN/media.smp``. A multi-sensor camera puts
+    the sensor number first, starting at 0. An NVR uses ``LiveChannel``.
+    """
+    if nvr:
+        return f"rtsp://{host}:{port}/LiveChannel/{channel}/media.smp/profile={profile_id}"
+    if multi:
+        return f"rtsp://{host}:{port}/{channel}/profile{profile_id}/media.smp"
+    return f"rtsp://{host}:{port}/profile{profile_id}/media.smp"
+
+
+def align_rtsp(
+    uri: str | None,
+    *,
+    host: str,
+    channel: int,
+    profile_id: int,
+    multi: bool,
+    nvr: bool,
+) -> str:
+    """Keep a camera URI when it already names this profile, else build one."""
+    fallback = canonical_rtsp(
+        host, channel, profile_id, multi=multi, nvr=nvr
+    )
+    if not uri or not uri.lower().startswith("rtsp:"):
+        return fallback
+    lowered = uri.lower()
+    if nvr:
+        if f"/livechannel/{channel}/" in lowered and f"profile={profile_id}" in lowered:
+            return uri
+        return fallback
+    if f"profile{profile_id}" not in lowered and f"profile={profile_id}" not in lowered:
+        return fallback
+    if multi and f"/{channel}/" not in URL(uri).path:
+        path = URL(uri).path
+        marker = path.lower().find("/profile")
+        if marker >= 0:
+            return str(URL(uri).with_path(f"/{channel}{path[marker:]}"))
+        return fallback
+    return uri
 
 
 def rules_from_flat(flat: dict[str, str]) -> list[AnalyticsRule]:
@@ -379,7 +475,14 @@ def rules_from_flat(flat: dict[str, str]) -> list[AnalyticsRule]:
             mode_key = f"channel.{channel}.definedarea.{rule_id}.mode"
             alt_key = f"channel.{channel}.area.{rule_id}.mode"
             mode = modes.get(mode_key) or modes.get(alt_key) or ""
-            kind = _MODE_KIND.get(_compact_mode(mode), "intrusion")
+            token = key.split(".")[2].lower()
+            default = {
+                "loitering": "loitering",
+                "entering": "enter",
+                "exiting": "exit",
+                "appearing": "appear",
+            }.get(token, "intrusion")
+            kind = _MODE_KIND.get(_compact_mode(mode), default)
             if "tailgat" in value.lower():
                 kind = "tailgating"
             rules.append(
@@ -387,7 +490,31 @@ def rules_from_flat(flat: dict[str, str]) -> list[AnalyticsRule]:
                     channel=channel, kind=kind, rule_id=rule_id, name=value.strip()
                 )
             )
-    return rules
+            continue
+        detected = _OBJECT_AREA_NAME.match(key)
+        if detected:
+            rules.append(
+                AnalyticsRule(
+                    channel=int(detected.group(1)),
+                    kind="person",
+                    rule_id=detected.group(2),
+                    name=value.strip(),
+                )
+            )
+    return _unique_rules(rules)
+
+
+def _unique_rules(rules: list[AnalyticsRule]) -> list[AnalyticsRule]:
+    """Keep the first named rule for each channel, kind and index."""
+    seen: set[tuple[int, str, str]] = set()
+    unique: list[AnalyticsRule] = []
+    for rule in rules:
+        key = (rule.channel, rule.kind, rule.rule_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(rule)
+    return unique
 
 
 def alarms_from_flat(flat: dict[str, str]) -> tuple[list[int], list[int]]:
@@ -408,31 +535,76 @@ def alarms_from_flat(flat: dict[str, str]) -> tuple[list[int], list[int]]:
     return sorted(inputs), sorted(outputs)
 
 
+_AI_APP_NAMES = {"wiseai", "wiseaiapp", "aianalytics", "wisenetai"}
+_AI_MODEL = re.compile(
+    r"^(?:XNO|XNF|XND|XNV|XNB|PNM|PND|PNV|TNO|TNF)-A\d",
+    re.IGNORECASE,
+)
+_APP_NAME_LEAVES = {"appid", "appname", "applicationname", "application", "name"}
+_STATUS_LEAVES = ("Status", "AppStatus", "State")
+_VERSION_LEAVES = ("Version", "AppVersion", "VersionNumber")
+_RUNNING_WORDS = {"running", "run", "start", "started", "starting", "active", "on", "true"}
+
+
+def _status_kind(status: str) -> str:
+    """Map Open SDK status text, including ``Running...``, onto running or stopped."""
+    compact = re.sub(r"[^a-z]", "", status.lower())
+    if compact in _RUNNING_WORDS or compact.startswith("running") or compact.startswith("start"):
+        return "running"
+    return "stopped"
+
+
 def wiseai_from_flat(flat: dict[str, str]) -> dict[str, str] | None:
-    """Return WiseAI app status and version when present."""
+    """Return a WiseAI Open SDK app when the camera lists one.
+
+    Open SDK 25 and 26 use AppID, AppName or ApplicationName, and a status
+    such as ``Running...``. The match ignores case. Built-in is decided later,
+    only when no app row exists.
+    """
     status: str | None = None
     version: str | None = None
+    app_id: str | None = None
     app_prefixes: list[str] = []
     for key, value in flat.items():
+        if not value or not value.strip():
+            continue
         leaf = key.rsplit(".", 1)[-1].lower()
-        lowered = key.lower()
-        if leaf in {"appid", "appname"} and value.strip().lower() == "wiseai":
-            app_prefixes.append(key.rsplit(".", 1)[0])
-        if "wiseai" in lowered and leaf == "status" and value.strip():
-            status = value.strip()
-        if "wiseai" in lowered and "version" in leaf and value.strip():
-            version = value.strip()
+        compact = re.sub(r"[^a-z0-9]", "", value.strip().lower())
+        if leaf in _APP_NAME_LEAVES and compact in _AI_APP_NAMES:
+            prefix = key.rsplit(".", 1)[0] if "." in key else ""
+            app_prefixes.append(prefix)
+            app_id = app_id or value.strip()
     for prefix in app_prefixes:
-        status = status or _prefixed(flat, prefix, "Status")
-        version = version or _prefixed(flat, prefix, "Version")
-    if not status and not version:
+        for leaf in _STATUS_LEAVES:
+            status = status or _prefixed(flat, prefix, leaf)
+        for leaf in _VERSION_LEAVES:
+            version = version or _prefixed(flat, prefix, leaf)
+        app_id = app_id or _prefixed(flat, prefix, "AppID") or _prefixed(
+            flat, prefix, "AppName"
+        )
+    if not app_id and not status:
         return None
-    found: dict[str, str] = {}
+    found: dict[str, str] = {"installed": "true", "status_kind": _status_kind(status or "")}
     if status:
         found["status"] = status
     if version:
         found["version"] = version
+    if app_id:
+        found["app_id"] = app_id
     return found
+
+
+def wiseai_install_state(model: str | None, wiseai: dict[str, str] | None) -> str:
+    """Running, stopped, not_installed, or built_in.
+
+    X series AI models such as the XNF-A9014R ship WiseAI in the firmware.
+    An Open SDK app with the same name is a package that can be stopped.
+    """
+    if wiseai and wiseai.get("installed") == "true":
+        return "running" if wiseai.get("status_kind") == "running" else "stopped"
+    if model and _AI_MODEL.match(model):
+        return "built_in"
+    return "not_installed"
 
 
 def object_types_from_flat(flat: dict[str, str]) -> list[str]:
@@ -485,7 +657,7 @@ def _lookup(flat: dict[str, str], *names: str) -> str | None:
 
 
 def _prefixed(flat: dict[str, str], prefix: str, leaf: str) -> str | None:
-    target = f"{prefix}.{leaf}".lower()
+    target = leaf.lower() if not prefix else f"{prefix}.{leaf}".lower()
     for key, value in flat.items():
         if key.lower() == target and value.strip():
             return value.strip()

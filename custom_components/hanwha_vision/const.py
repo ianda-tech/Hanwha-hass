@@ -33,6 +33,7 @@ EVENT_HANWHA_VISION: Final = "hanwha_vision_event"
 
 PLATFORMS: Final = [
     Platform.BINARY_SENSOR,
+    Platform.BUTTON,
     Platform.CAMERA,
     Platform.EVENT,
     Platform.NUMBER,

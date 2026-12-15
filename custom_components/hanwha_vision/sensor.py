@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
+from homeassistant.const import UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import OPT_DIAGNOSTICS
+from .hanwha_sunapi.parse import wiseai_install_state
 from .coordinator import HanwhaCoordinator
 from .entity import _identifier, build_device_info
+from .recordings import media_uri
 from .runtime import HanwhaConfigEntry
 
 _STREAM_OPTIONS = ["connected", "disconnected", "reauth_required"]
@@ -30,8 +33,11 @@ async def async_setup_entry(
             [
                 HanwhaEventStreamSensor(entry, binding),
                 HanwhaLastEventSensor(entry, binding),
+                HanwhaClockDriftSensor(entry, binding),
             ]
         )
+        if _has_sunapi(binding.client) or binding.coordinator.data.wiseai:
+            entities.append(HanwhaWiseAiStatusSensor(entry, binding))
         if entry.options.get(OPT_DIAGNOSTICS, True):
             entities.extend(
                 [
@@ -58,7 +64,20 @@ async def async_setup_entry(
                     ),
                 ]
             )
+            snapshot = binding.coordinator.data
+            for channel in snapshot.channels:
+                for role in ("main", "sub"):
+                    entities.append(
+                        HanwhaResolutionSensor(entry, channel, role, binding)
+                    )
     async_add_entities(entities)
+
+
+def _has_sunapi(client) -> bool:
+    if hasattr(client, "set_clock"):
+        return True
+    inner = getattr(client, "sunapi", None)
+    return inner is not None and hasattr(inner, "set_clock")
 
 
 class _HanwhaSensor(CoordinatorEntity[HanwhaCoordinator], SensorEntity):
@@ -123,6 +142,67 @@ class HanwhaEventStreamSensor(_HanwhaSensor):
         return "disconnected"
 
 
+class HanwhaClockDriftSensor(_HanwhaSensor):
+    """How far the camera clock is from Home Assistant, in seconds."""
+
+    _attr_device_class = SensorDeviceClass.DURATION
+    _attr_native_unit_of_measurement = UnitOfTime.SECONDS
+    _attr_suggested_display_precision = 0
+
+    def __init__(self, entry: HanwhaConfigEntry, binding=None) -> None:
+        super().__init__(entry, "clock_drift", binding)
+
+    @property
+    def native_value(self) -> float | None:
+        drift = self._listener.clock_drift
+        if drift is None:
+            return None
+        return abs(drift.total_seconds())
+
+
+class HanwhaWiseAiStatusSensor(_HanwhaSensor):
+    """Whether WiseAI is a running app, stopped, missing, or built in."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["running", "stopped", "not_installed", "built_in"]
+
+    def __init__(self, entry: HanwhaConfigEntry, binding=None) -> None:
+        super().__init__(entry, "wiseai", binding)
+
+    @property
+    def native_value(self) -> str:
+        data = self.coordinator.data
+        return wiseai_install_state(data.device.model, data.wiseai)
+
+
+class HanwhaResolutionSensor(_HanwhaSensor):
+    """Resolution of the primary or secondary stream. The entity id keeps main or sub."""
+
+    def __init__(self, entry: HanwhaConfigEntry, channel: int, role: str, binding=None) -> None:
+        super().__init__(entry, f"ch{channel}_{role}_resolution", binding)
+        self._channel = channel
+        self._role = role
+        self._attr_translation_key = "stream_resolution"
+        self._attr_translation_placeholders = {
+            "role": "Primary" if role == "main" else "Secondary",
+        }
+
+    @property
+    def native_value(self) -> str | None:
+        data = self.coordinator.data
+        if data is None:
+            return None
+        stream = data.stream_for(self._channel, self._role)
+        if stream is None:
+            return None
+        if stream.resolution:
+            return stream.resolution
+        for profile in data.profiles:
+            if profile.channel == self._channel and profile.profile_id == stream.profile_id:
+                return profile.resolution
+        return None
+
+
 class HanwhaLastEventSensor(_HanwhaSensor):
     """Timestamp of the newest event, including unknown ones."""
 
@@ -138,5 +218,22 @@ class HanwhaLastEventSensor(_HanwhaSensor):
 
     @property
     def extra_state_attributes(self) -> dict[str, str | None]:
-        """Expose the last event name without the raw payload."""
-        return {"event_name": self._listener.last_event_name}
+        """Expose the last event name and a short recording around it."""
+        attributes: dict[str, str | None] = {"event_name": self._listener.last_event_name}
+        moment = self._listener.last_event_at
+        snapshot = self.coordinator.data
+        if moment is None or snapshot is None:
+            return attributes
+        client = self.coordinator.client
+        device = getattr(client, "device", None)
+        camera_id = device.device_id if device is not None else None
+        if camera_id is None:
+            camera_id = getattr(snapshot, "registry_id", None) or snapshot.device.unique_id
+        if camera_id:
+            attributes["recording"] = media_uri(
+                self._entry.entry_id,
+                camera_id,
+                moment - timedelta(seconds=15),
+                moment + timedelta(seconds=30),
+            )
+        return attributes

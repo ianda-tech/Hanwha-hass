@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -11,6 +12,30 @@ from .const import CONF_SERVER_NAME, DOMAIN, FALLBACK_ENTRY_TITLE
 from .wave_names import server_registry_id, title_follows_server
 
 _LOGGER = logging.getLogger(__name__)
+_PROFILE_IN_UNIQUE_ID = re.compile(
+    r"^(?P<head>.+_ch\d+_(?:main|sub))_p\d+_(?P<tail>profile_[a-z0-9_]+)$"
+)
+
+
+def stable_profile_unique_id(unique_id: str) -> str | None:
+    """Drop the SUNAPI profile number so a rebound control keeps its entity id.
+
+    ``cam_ch0_main_p1_profile_codec`` becomes ``cam_ch0_main_profile_codec``.
+    """
+    match = _PROFILE_IN_UNIQUE_ID.match(unique_id)
+    if not match:
+        return None
+    return f"{match.group('head')}_{match.group('tail')}"
+
+
+def migrate_profile_control_ids(hass, entry) -> None:
+    """Point profile controls at the role-based id before platforms reload them."""
+    registry = er.async_get(hass)
+    for entity in list(er.async_entries_for_config_entry(registry, entry.entry_id)):
+        updated = stable_profile_unique_id(entity.unique_id or "")
+        if updated is None:
+            continue
+        _retarget(registry, entity, updated)
 
 
 def migrate_serial_entities(hass, entry, wave_id: str, serial: str | None) -> None:
@@ -89,12 +114,14 @@ def ensure_server_device(hass, entry, server_id: str, name: str, configuration_u
             name=name,
             manufacturer="Hanwha Vision",
             model="Wisenet Wave",
-            configuration_url=configuration_url,
         )
-        return
-    dev_reg.async_update_device(device.id, add_config_entry_id=entry.entry_id)
-    if device.name != name:
-        dev_reg.async_update_device(device.id, name=name)
+    else:
+        dev_reg.async_update_device(device.id, add_config_entry_id=entry.entry_id)
+        if device.name != name:
+            dev_reg.async_update_device(device.id, name=name)
+    from .entity import _set_proxy_configuration_url
+
+    _set_proxy_configuration_url(hass, server_registry_id(server_id))
 
 
 def sync_camera_device(hass, snapshot) -> None:

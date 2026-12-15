@@ -15,10 +15,18 @@ from ..hanwha_sunapi.errors import (
     SunapiError,
 )
 from ..hanwha_sunapi.fallback import fallback_capabilities
-from ..hanwha_sunapi.models import AnalyticsRule, DeviceInfo, DeviceSnapshot, StreamEndpoint, VideoProfile
+from ..hanwha_sunapi.models import (
+    AnalyticsRule,
+    DeviceInfo,
+    DeviceSnapshot,
+    StreamEndpoint,
+    VideoProfile,
+    select_main_and_sub,
+)
 from .client import WaveDevice, WaveServer
-from .events import events_from_wave_records
+from .events import events_from_wave_records, rules_from_analytics
 from .settings import advanced_to_capabilities
+from .streams import MappedStream, channel_and_profile, streams_from_wave
 from ..wave_names import camera_name, usable_model, wave_registry_id
 
 _LOGGER = logging.getLogger(__name__)
@@ -55,11 +63,25 @@ class WaveCameraClient:
     async def collect_snapshot(self) -> DeviceSnapshot:
         """Prefer the camera's own SUNAPI snapshot, with Wave streams and names."""
         await self._refresh_device()
+        extra_rules = await self._wave_rules()
+        shared_host = await self._shares_host()
+        mapped = await self._wave_stream_map()
         if self.sunapi is not None:
             snapshot = await self.sunapi.collect_snapshot()
             self.collection_warnings = list(getattr(self.sunapi, "collection_warnings", []))
             self.attributes_report = list(getattr(self.sunapi, "attributes_report", []))
-            return self._as_wave_camera(snapshot, streams=_wave_streams(self.wave, self.device))
+            return self._as_wave_camera(
+                snapshot,
+                streams=_wave_streams(
+                    self.wave,
+                    self.device,
+                    snapshot,
+                    self.sunapi,
+                    shared_host=shared_host,
+                    mapped=mapped,
+                ),
+                extra_rules=extra_rules,
+            )
         views, capabilities = {}, {}
         try:
             document = await self.wave.advanced(self.device.device_id)
@@ -85,12 +107,51 @@ class WaveCameraClient:
                     device_type="Camera",
                     serial_number=None,
                 ),
-                streams=_wave_streams(self.wave, self.device),
+                streams=_wave_streams(self.wave, self.device, mapped=mapped),
                 views=views,
                 capabilities=capabilities,
                 capability_source=source,
-            )
+            ),
+            extra_rules=extra_rules,
+            streams=_wave_streams(self.wave, self.device, mapped=mapped),
         )
+
+    async def _wave_stream_map(self) -> list[MappedStream]:
+        reader = getattr(self.wave, "media_document", None)
+        if reader is None:
+            return []
+        try:
+            document = await reader(self.device.device_id)
+        except (ConnectionError, TimeoutError, OSError):
+            return []
+        return streams_from_wave(document)
+
+    async def _shares_host(self) -> bool:
+        """True when another Wave camera uses this camera's address."""
+        cameras = getattr(self.wave, "cameras", None)
+        host = self.device.host
+        if cameras is None or not host:
+            return False
+        try:
+            devices = await cameras()
+        except (ConnectionError, TimeoutError, OSError):
+            return False
+        return sum(1 for item in devices if item.host == host) > 1
+
+    async def _wave_rules(self) -> list:
+        analytics = getattr(self.wave, "analytics", None)
+        if analytics is None:
+            return []
+        try:
+            payload = await analytics(self.device.device_id)
+        except (ConnectionError, TimeoutError, OSError):
+            return []
+        from ..hanwha_sunapi.models import AnalyticsRule
+
+        return [
+            AnalyticsRule(channel=0, kind=kind, rule_id=rule_id, name=name)
+            for kind, rule_id, name in rules_from_analytics(payload)
+        ]
 
     async def _refresh_device(self) -> None:
         refresh = getattr(self.wave, "refresh_device", None)
@@ -104,14 +165,26 @@ class WaveCameraClient:
             self.device = updated
             self.host = updated.host or self.host
 
-    def _as_wave_camera(self, snapshot: DeviceSnapshot, streams: list[StreamEndpoint] | None = None) -> DeviceSnapshot:
+    def _as_wave_camera(
+        self,
+        snapshot: DeviceSnapshot,
+        streams: list[StreamEndpoint] | None = None,
+        extra_rules: list | None = None,
+    ) -> DeviceSnapshot:
         """Name and identify the camera from the Wave resource, not the camera."""
         device = snapshot.device
         model = usable_model(self.device.model, device.model)
         name = camera_name(self.device.name, model, device.device_name)
         url = _camera_url(self.device, self.wave)
         profiles = snapshot.profiles
-        rules = snapshot.rules
+        rules = list(snapshot.rules)
+        seen = {(rule.channel, rule.kind, rule.rule_id) for rule in rules}
+        for rule in extra_rules or []:
+            key = (rule.channel, rule.kind, rule.rule_id)
+            if key in seen:
+                continue
+            seen.add(key)
+            rules.append(rule)
         if not device.is_nvr:
             profiles = [_on_channel_zero(profile) for profile in profiles]
             rules = [_rule_on_channel_zero(rule) for rule in rules]
@@ -210,21 +283,118 @@ async def open_sunapi(device: WaveDevice, username: str | None, password: str | 
     return client
 
 
-def _wave_streams(wave: WaveServer, device: WaveDevice) -> list[StreamEndpoint]:
-    return [
-        StreamEndpoint(
-            channel=0,
-            role="main",
-            profile_id=1,
-            uri=wave.rtsp(device, secondary=False),
-        ),
-        StreamEndpoint(
-            channel=0,
-            role="sub",
-            profile_id=2,
-            uri=wave.rtsp(device, secondary=True),
-        ),
+def _wave_streams(
+    wave: WaveServer,
+    device: WaveDevice,
+    snapshot: DeviceSnapshot | None = None,
+    sunapi: SunapiClient | None = None,
+    *,
+    shared_host: bool = False,
+    mapped: list[MappedStream] | None = None,
+) -> list[StreamEndpoint]:
+    """Primary and secondary from Wave's stream list, else by picture size.
+
+    Roles stay ``main`` and ``sub`` so existing entity ids do not change.
+    The visible names are Primary and Secondary.
+    """
+    del shared_host
+    by_role = {item.role: item for item in mapped or []}
+    ranked_ids = _resolution_profile_ids(snapshot)
+    token = getattr(wave, "token", None)
+    username = getattr(sunapi, "username", None) if sunapi else None
+    password = getattr(sunapi, "password", None) if sunapi else None
+    endpoints: list[StreamEndpoint] = []
+    for role in ("main", "sub"):
+        item = by_role.get(role)
+        source_channel, profile_id = _mapped_profile(item)
+        if profile_id is None:
+            profile_id = ranked_ids.get(role, 0)
+        resolution = item.resolution if item and item.resolution else None
+        if resolution is None:
+            resolution = _profile_resolution(snapshot, profile_id, source_channel)
+        camera_url = bool(item and item.url and not _hosted_by_wave(item.url, wave))
+        if camera_url and item is not None:
+            endpoints.append(
+                StreamEndpoint(
+                    channel=0,
+                    role=role,
+                    profile_id=profile_id,
+                    uri=item.url or "",
+                    username=username,
+                    password=password if username else None,
+                    resolution=resolution,
+                    source_channel=source_channel,
+                )
+            )
+            continue
+        endpoints.append(
+            StreamEndpoint(
+                channel=0,
+                role=role,
+                profile_id=profile_id,
+                uri=wave.rtsp(device, secondary=role == "sub"),
+                token=token,
+                resolution=resolution,
+                source_channel=source_channel,
+            )
+        )
+    return endpoints
+
+
+def _mapped_profile(item: MappedStream | None) -> tuple[int | None, int | None]:
+    """Sensor and profile from Wave's URL. Missing numbers are not guessed."""
+    if item is None:
+        return None, None
+    source_channel = item.source_channel
+    profile_id = item.profile_id
+    if item.url and (source_channel is None or profile_id is None):
+        parsed_channel, parsed_profile = channel_and_profile(item.url)
+        if source_channel is None:
+            source_channel = parsed_channel
+        if profile_id is None:
+            profile_id = parsed_profile
+    return source_channel, profile_id
+
+
+def _resolution_profile_ids(snapshot: DeviceSnapshot | None) -> dict[str, int]:
+    """Largest picture as primary and smallest H.264 as secondary, per channel 0."""
+    if snapshot is None or not snapshot.profiles:
+        return {}
+    found: dict[str, int] = {}
+    for channel, role, profile_id in select_main_and_sub(
+        snapshot.profiles, snapshot.policies
+    ):
+        if channel == 0:
+            found[role] = profile_id
+    return found
+
+
+def _profile_resolution(
+    snapshot: DeviceSnapshot | None,
+    profile_id: int | None,
+    source_channel: int | None,
+) -> str | None:
+    """Resolution of the profile Wave named, not the role a size sort would pick."""
+    if snapshot is None or not profile_id:
+        return None
+    matches = [
+        profile for profile in snapshot.profiles if profile.profile_id == profile_id
     ]
+    if source_channel is not None:
+        for profile in matches:
+            if profile.channel == source_channel:
+                return profile.resolution
+    for profile in matches:
+        if profile.channel == 0:
+            return profile.resolution
+    if matches:
+        return matches[0].resolution
+    return None
+
+
+def _hosted_by_wave(url: str, wave: WaveServer) -> bool:
+    host = urlparse(url).hostname
+    return bool(host and host == wave.host)
 
 
 def _on_channel_zero(profile: VideoProfile) -> VideoProfile:

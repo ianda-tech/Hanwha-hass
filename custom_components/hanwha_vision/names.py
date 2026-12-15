@@ -31,29 +31,77 @@ RULE_LABELS = {
 _PLACEHOLDER_WORD = re.compile(r"^(name|rule|area|zone|line)\d+$")
 
 
-def human_rule_name(
-    kind: str, rule_name: str | None, *, sub_type: str | None = None
-) -> str:
-    """Turn a camera rule name into a sensor name.
+_INDEX_NOUN = {
+    "line_crossing": "Line",
+    "intrusion": "Area",
+    "loitering": "Area",
+    "enter": "Area",
+    "exit": "Area",
+    "appear": "Area",
+    "tailgating": "Line",
+    "motion": "Zone",
+    "person": "Area",
+    "vehicle": "Area",
+    "face": "Area",
+}
 
-    ``Motion`` plus a rule also called Motion becomes ``Motion zone``.
-    ``name1`` and ``ObjectDetectionRule-0`` become a short fallback such as
-    ``zone`` or ``object detection``. A real name such as FrontYard is split
-    and title-cased.
+
+def human_rule_name(
+    kind: str,
+    rule_name: str | None,
+    *,
+    sub_type: str | None = None,
+    camera_name: str | None = None,
+    rule_id: str | None = None,
+) -> str:
+    """Turn a configured zone name into the sensor name.
+
+    A camera called Driveway and a line called Gate Line becomes
+    ``Driveway Line Crossing - Gate Line``. A line with no name becomes
+    ``Line 1``. The unique id is not part of this string.
     """
-    label = RULE_LABELS.get(kind, kind.replace("_", " ").title())
+    label = _kind_label(kind)
+    camera = (camera_name or "").strip()
     raw = (rule_name or "").strip()
-    if _is_placeholder(raw) or not raw or _same(raw, label):
+    pretty = None
+    if raw and not _is_placeholder(raw) and not _same(raw, label):
+        pretty = _pretty(raw)
+        if _same(pretty, label):
+            pretty = None
+    if (sub_type or "") == "ObjectCounting" and pretty:
+        label = f"{label} count"
+    index = _index_label(kind, rule_id)
+    if pretty:
+        tail = pretty
+    elif index and camera:
+        tail = index
+    elif index:
+        return index
+    else:
         fallback = _fallback(kind, sub_type, raw)
-        if _same(fallback, label):
-            return label
-        return f"{label} {fallback}"
-    pretty = _pretty(raw)
-    if _same(pretty, label):
-        return f"{label} zone"
-    if (sub_type or "") == "ObjectCounting":
-        return f"{label} count {pretty}"
-    return f"{label} {pretty}"
+        if fallback == "zone" or _same(fallback, label):
+            tail = None
+        else:
+            tail = " ".join(part.capitalize() for part in fallback.split())
+    head = f"{camera} {label}".strip() if camera else label
+    if tail:
+        return f"{head} - {tail}"
+    return head
+
+
+def _kind_label(kind: str) -> str:
+    label = RULE_LABELS.get(kind, kind.replace("_", " ").title())
+    return " ".join(part.capitalize() for part in label.split())
+
+
+def _index_label(kind: str, rule_id: str | None) -> str | None:
+    if not rule_id:
+        return None
+    suffix = str(rule_id).split(":")[-1]
+    if not suffix.isdigit():
+        return None
+    noun = _INDEX_NOUN.get(kind, "Rule")
+    return f"{noun} {int(suffix)}"
 
 
 def canonical_rule_id(rule_id: str | None) -> str | None:

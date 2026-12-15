@@ -259,6 +259,66 @@ class WaveServer:
                 return devices
         return []
 
+    async def media_document(self, device_id: str) -> Any:
+        """Device record that lists primary and secondary streams, when present."""
+        for path in (
+            f"/rest/v3/devices/{device_id}",
+            f"/rest/v2/devices/{device_id}",
+            f"/rest/v1/devices/{device_id}",
+            f"/ec2/getCameraUserAttributes?id={device_id}",
+            f"/ec2/getCamerasEx?id={device_id}",
+        ):
+            payload = await self._get_json(path)
+            if payload:
+                return payload
+        return None
+
+    async def footage(self, device_id: str, start_ms: int, end_ms: int) -> Any:
+        """Recorded periods for one camera. Empty when the server has none."""
+        query = f"?startTimeMs={int(start_ms)}&endTimeMs={int(end_ms)}"
+        for version in ("v3", "v2", "v1"):
+            payload = await self._get_json(f"/rest/{version}/devices/{device_id}/footage{query}")
+            if payload:
+                return payload
+        return None
+
+    async def analytics(self, device_id: str) -> Any:
+        """Configured analytics rules, when the server exposes them."""
+        for path in (
+            f"/rest/v3/devices/{device_id}/analytics",
+            f"/rest/v2/devices/{device_id}/analytics",
+            f"/ec2/analytics?cameraId={device_id}",
+        ):
+            payload = await self._get_json(path)
+            if payload:
+                return payload
+        return None
+
+    async def bookmarks(self, device_id: str) -> Any:
+        """Bookmarks for one camera, from the REST or legacy ec2 path."""
+        for path in (
+            f"/rest/v3/devices/{device_id}/bookmarks",
+            f"/rest/v2/devices/{device_id}/bookmarks",
+            f"/ec2/bookmarks?cameraId={device_id}",
+        ):
+            payload = await self._get_json(path)
+            if payload:
+                return payload
+        return None
+
+    async def read_media(self, device_id: str, pos: str, end_pos: str) -> bytes:
+        """Download one MP4 span. The bearer token stays on the request header."""
+        query = f"?pos={pos}&endPos={end_pos}"
+        for path in (
+            f"/media/{device_id}.mp4{query}",
+            f"/rest/v2/devices/{device_id}/media.mp4{query}",
+            f"/rest/v3/devices/{device_id}/media.mp4{query}",
+        ):
+            content = await self._get_bytes(path)
+            if content and _looks_like_mp4(content):
+                return content
+        raise ConnectionError("Wave did not return a recording")
+
     async def thumbnail(self, device_id: str) -> bytes:
         await self.open()
         assert self._session is not None
@@ -383,6 +443,19 @@ class WaveServer:
                         return payload[key]
         return []
 
+    async def _get_bytes(self, path: str) -> bytes | None:
+        await self.open()
+        assert self._session is not None
+        try:
+            async with self._session.get(
+                f"{self.base}{path}", headers=self._headers()
+            ) as response:
+                if response.status >= 400:
+                    return None
+                return await response.read()
+        except (aiohttp.ClientError, asyncio.TimeoutError):
+            return None
+
     async def _get_json(self, path: str) -> Any:
         await self.open()
         assert self._session is not None
@@ -421,6 +494,10 @@ def _unverified_ssl_context() -> ssl.SSLContext:
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
     return context
+
+
+def _looks_like_mp4(content: bytes) -> bool:
+    return len(content) > 12 and (b"ftyp" in content[:32] or content[4:8] == b"ftyp")
 
 
 def _device_name(row: dict[str, Any], device_id: str) -> str:

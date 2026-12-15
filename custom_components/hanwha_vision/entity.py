@@ -53,6 +53,11 @@ class HanwhaEntity(Entity):
             hass=runtime.coordinator.hass,
         )
 
+    async def async_added_to_hass(self) -> None:
+        """Point the device page at the proxied web UI."""
+        await super().async_added_to_hass()
+        _set_proxy_configuration_url(self.hass, self._identifier)
+
     @property
     def available(self) -> bool:
         """Entities follow the last coordinator refresh."""
@@ -130,6 +135,20 @@ def _attach_via(fields: dict[str, Any], hass: Any, identifier: str) -> None:
     fields["via_device"] = (DOMAIN, identifier)
 
 
+def _set_proxy_configuration_url(hass, device_id: str) -> None:
+    """Use a full Home Assistant URL. A bare path is rejected by the registry."""
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.helpers.network import NoURLAvailableError, get_url
+
+    try:
+        base = get_url(hass, allow_internal=True, allow_ip=True)
+    except NoURLAvailableError:
+        return
+    url = f"{base}/api/hanwha_vision/proxy/{device_id}/"
+    dev_reg = dr.async_get(hass)
+    device = dev_reg.async_get_device(identifiers={(DOMAIN, device_id)})
+    if device is not None and device.configuration_url != url:
+        dev_reg.async_update_device(device.id, configuration_url=url)
 def _http_configuration_url(value: str | None) -> str | None:
     """Keep a device link only when Home Assistant will accept it.
 

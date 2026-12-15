@@ -17,7 +17,12 @@ from homeassistant.helpers.storage import Store
 from .const import DOMAIN
 from .entity import HanwhaEntity, _identifier
 from .hanwha_sunapi.events import ONE_SHOT_KINDS, TRANSIENT_KINDS
-from .names import RULE_LABELS, canonical_rule_id, human_rule_name, parse_rule_unique_id
+from .names import (
+    RULE_LABELS,
+    canonical_rule_id,
+    human_rule_name,
+    parse_rule_unique_id,
+)
 from .runtime import HanwhaConfigEntry
 
 
@@ -179,6 +184,7 @@ async def _setup_camera(hass, entry, binding, async_add_entities):
                     sub_type=None,
                     holders=holders,
                     binding=binding,
+                    camera_name=snapshot.device.device_name,
                 )
             )
     for index in snapshot.alarm_inputs:
@@ -205,6 +211,7 @@ async def _setup_camera(hass, entry, binding, async_add_entities):
         )
     if snapshot.wiseai is not None:
         entities.append(HanwhaWiseAiBinarySensor(entry, binding=binding))
+    entities.append(HanwhaClockBinarySensor(entry, binding=binding))
     known_rules = set(holders)
     remembered = await _load_rules(hass, entry, _identifier(snapshot, entry))
     for record in remembered:
@@ -224,6 +231,7 @@ async def _setup_camera(hass, entry, binding, async_add_entities):
                 sub_type=record.get("sub_type"),
                 holders=holders,
                 binding=binding,
+                camera_name=snapshot.device.device_name,
             )
         )
         known_rules.add(key)
@@ -244,7 +252,9 @@ async def _setup_camera(hass, entry, binding, async_add_entities):
 
     def _discover(event) -> None:
         """Add a per-rule sensor the first time a WiseAI rule is seen."""
-        rule_name = event.attributes.get("rule_name")
+        rule_name = _named_rule(
+            snapshot, event.channel, event.kind, event.rule_id, event.attributes.get("rule_name")
+        )
         stable_rule = canonical_rule_id(event.rule_id)
         if (
             event.channel is None
@@ -276,6 +286,7 @@ async def _setup_camera(hass, entry, binding, async_add_entities):
             sub_type=event.sub_type,
             holders=holders,
             binding=binding,
+            camera_name=snapshot.device.device_name,
         )
         async_add_entities([sensor])
         _persist()
@@ -284,6 +295,23 @@ async def _setup_camera(hass, entry, binding, async_add_entities):
     if remembered:
         _persist()
     return entities
+
+
+def _named_rule(snapshot, channel, kind, rule_id, event_name) -> str | None:
+    """Prefer the name stored in the camera configuration over a placeholder."""
+    suffix = "" if rule_id is None else str(rule_id).split(":")[-1]
+    for rule in getattr(snapshot, "rules", []) or []:
+        if channel is not None and rule.channel not in {channel, 0}:
+            continue
+        if str(rule.rule_id) not in {str(rule_id), suffix}:
+            continue
+        if not rule.name:
+            continue
+        if rule.kind == kind:
+            return rule.name.strip()
+    if isinstance(event_name, str) and event_name.strip():
+        return event_name.strip()
+    return None
 
 
 def _rule_sensor(
@@ -297,6 +325,7 @@ def _rule_sensor(
     sub_type: str | None,
     holders: dict[tuple, HanwhaRuleBinarySensor],
     binding=None,
+    camera_name: str | None = None,
 ) -> HanwhaRuleBinarySensor:
     sensor = HanwhaRuleBinarySensor(
         entry,
@@ -304,7 +333,13 @@ def _rule_sensor(
         channel_device=channel_device,
         kind=kind,
         rule_id=rule_id,
-        name=human_rule_name(kind, rule_name, sub_type=sub_type),
+        name=human_rule_name(
+            kind,
+            rule_name,
+            sub_type=sub_type,
+            camera_name=camera_name,
+            rule_id=rule_id,
+        ),
         sub_type=sub_type,
         rule_name=rule_name,
         binding=binding,
@@ -547,10 +582,13 @@ _AI_AGGREGATE_KINDS = TRANSIENT_KINDS | ONE_SHOT_KINDS | frozenset(
 
 
 class HanwhaWiseAiBinarySensor(HanwhaEntity, BinarySensorEntity):
-    """On while any WiseAI detection sensor is on."""
+    """On while any WiseAI detection sensor is on.
 
-    _attr_translation_key = "wiseai"
-    _attr_device_class = BinarySensorDeviceClass.RUNNING
+    This is not the app status. A running device class made a quiet scene
+    read as Not running while WiseAI was still sending events.
+    """
+
+    _attr_translation_key = "wiseai_detection"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(self, entry: HanwhaConfigEntry, binding=None) -> None:
@@ -578,3 +616,23 @@ class HanwhaWiseAiBinarySensor(HanwhaEntity, BinarySensorEntity):
     @callback
     def _handle_update(self) -> None:
         self.async_write_ha_state()
+
+
+class HanwhaClockBinarySensor(HanwhaEntity, BinarySensorEntity):
+    """On when the camera's event time is not the time Home Assistant has."""
+
+    _attr_translation_key = "clock"
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, entry, binding=None) -> None:
+        super().__init__(entry, channel=None, channel_device=False, binding=binding)
+        self._attr_unique_id = f"{self._identifier}_clock"
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self._listener.clock_out_of_sync)
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(self._listener.async_add_listener(self.async_write_ha_state))

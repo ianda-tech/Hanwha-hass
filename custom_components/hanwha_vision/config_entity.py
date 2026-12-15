@@ -36,10 +36,11 @@ class HanwhaConfigEntity(CoordinatorEntity[HanwhaCoordinator]):
         self._control = control
         snapshot = self.coordinator.data
         identifier = _identifier(snapshot, entry)
-        profile = "" if control.profile_id is None else f"_p{control.profile_id}"
         role = "" if not control.role else f"_{control.role}"
+        # Role, not the SUNAPI profile number. Rebinding primary from profile 1
+        # to profile 2 must not create a second entity.
         self._attr_unique_id = (
-            f"{identifier}_ch{control.channel}{role}{profile}_{control.control_id}"
+            f"{identifier}_ch{control.channel}{role}_{control.control_id}"
         )
         self._attr_translation_key = control.translation_key
         if control.role:
@@ -59,7 +60,7 @@ class HanwhaConfigEntity(CoordinatorEntity[HanwhaCoordinator]):
         flat = data.views.get(self._control.submenu, {})
         return lookup_value(
             flat,
-            self._control.channel,
+            self._control.read_channel,
             self._control.parameter,
             self._control.profile_id,
         )
@@ -67,7 +68,7 @@ class HanwhaConfigEntity(CoordinatorEntity[HanwhaCoordinator]):
     async def _async_write(self, value: str) -> None:
         """Send one setting, require the readback to match, then refresh."""
         params: dict[str, object] = {
-            "Channel": self._control.channel,
+            "Channel": self._control.read_channel,
             self._control.parameter: value,
         }
         if self._control.profile_id is not None:
@@ -87,7 +88,7 @@ class HanwhaConfigEntity(CoordinatorEntity[HanwhaCoordinator]):
             ) from err
         readback = lookup_value(
             flat,
-            self._control.channel,
+            self._control.read_channel,
             self._control.parameter,
             self._control.profile_id,
         )

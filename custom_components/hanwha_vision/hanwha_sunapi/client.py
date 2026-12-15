@@ -54,6 +54,7 @@ from .parse import (
     object_types_from_flat,
     parse_body,
     policies_from_flat,
+    align_rtsp,
     profiles_from_flat,
     rules_from_flat,
     stream_uri_from_flat,
@@ -195,6 +196,15 @@ class SunapiClient:
         )
         return self._interpret(status, headers.get("Content-Type", ""), content)
 
+    async def search_timeline(self, channel: int, start: str, end: str):
+        """Read ``recording.cgi?msubmenu=timeline&action=view`` for one channel."""
+        return await self.request(
+            "recording.cgi",
+            submenu="timeline",
+            action="view",
+            params={"Channel": channel, "FromDate": start, "ToDate": end},
+        )
+
     async def get_device_info(self) -> DeviceInfo:
         """Read ``system.cgi?msubmenu=deviceinfo&action=view``."""
         result = await self.request("system.cgi", submenu="deviceinfo", action="view")
@@ -232,7 +242,12 @@ class SunapiClient:
         result = await self.request(
             "media.cgi", submenu="streamuri", action="view", params=params
         )
-        uri = stream_uri_from_flat(result.flat, result.text or "")
+        uri = stream_uri_from_flat(
+            result.flat,
+            result.text or "",
+            channel=channel,
+            profile_id=profile_id,
+        )
         if not uri:
             raise SunapiResponseError(
                 f"Camera did not return an RTSP URI for channel {channel} "
@@ -375,9 +390,10 @@ class SunapiClient:
         alarm_raw = await self._optional(self._read_alarms(), default=([], []))
         object_types = await self._optional(self._read_object_types(), default=[])
         streams: list[StreamEndpoint] = []
-        for channel, role, profile_id in select_main_and_sub(
-            profiles or [], policies or []
-        ):
+        chosen = select_main_and_sub(profiles or [], policies or [])
+        multi = len({channel for channel, _role, _profile in chosen}) > 1
+        for channel, role, profile_id in chosen:
+            uri: str | None = None
             try:
                 uri = await self.get_stream_uri(
                     channel, profile_id, nvr=device.is_nvr
@@ -389,10 +405,28 @@ class SunapiClient:
                     profile_id,
                     err,
                 )
-                continue
+            matched = next(
+                (
+                    profile
+                    for profile in profiles or []
+                    if profile.channel == channel and profile.profile_id == profile_id
+                ),
+                None,
+            )
             streams.append(
                 StreamEndpoint(
-                    channel=channel, role=role, profile_id=profile_id, uri=uri
+                    channel=channel,
+                    role=role,
+                    profile_id=profile_id,
+                    uri=align_rtsp(
+                        uri,
+                        host=self.host,
+                        channel=channel,
+                        profile_id=profile_id,
+                        multi=multi,
+                        nvr=device.is_nvr,
+                    ),
+                    resolution=matched.resolution if matched else None,
                 )
             )
         alarm_inputs, alarm_outputs = alarm_raw or ([], [])
@@ -484,6 +518,32 @@ class SunapiClient:
             params=view_params or None,
         )
 
+    async def set_clock(self, *, utc_time: str, posix_tz: str, ntp_server: str) -> None:
+        """Set the clock to Home Assistant's time and turn NTP on.
+
+        This does not change a Wave server. Call it on the camera.
+        """
+        await self.request(
+            "system.cgi",
+            submenu="date",
+            action="set",
+            params={
+                "SyncType": "NTP",
+                "UTCTime": utc_time,
+                "POSIXTimeZone": posix_tz,
+                "NTPURLList": ntp_server,
+            },
+        )
+
+    async def control_app(self, app_id: str, mode: str) -> None:
+        """Start or restart one Open SDK app."""
+        await self.request(
+            "opensdk.cgi",
+            submenu="apps",
+            action="control",
+            params={"AppID": app_id, "Mode": mode},
+        )
+
     async def _read_wiseai(self) -> dict[str, str] | None:
         result = await self.request(
             "opensdk.cgi",
@@ -494,13 +554,27 @@ class SunapiClient:
         return wiseai_from_flat(result.flat)
 
     async def _read_rules(self) -> list:
-        result = await self.request(
-            "eventsources.cgi",
-            submenu="videoanalysis2",
-            action="view",
-            permission_error_on_401=True,
-        )
-        rules = rules_from_flat(result.flat)
+        rules = []
+        for submenu, params in (
+            ("videoanalysis2", None),
+            ("videoanalysis", None),
+            ("objectdetection", {"Channel": 0}),
+        ):
+            try:
+                result = await self.request(
+                    "eventsources.cgi",
+                    submenu=submenu,
+                    action="view",
+                    params=params,
+                    permission_error_on_401=True,
+                )
+            except (
+                SunapiPermissionError,
+                SunapiUnsupportedError,
+                SunapiResponseError,
+            ):
+                continue
+            rules.extend(rules_from_flat(result.flat))
         return rules
 
     async def _read_alarms(self) -> tuple[list[int], list[int]]:

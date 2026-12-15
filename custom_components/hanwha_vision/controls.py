@@ -52,13 +52,21 @@ class PreparedControl:
     on_value: str | None
     off_value: str | None
     refresh_stream: bool
+    sunapi_channel: int | None = None
+
+    @property
+    def read_channel(self) -> int:
+        """Channel the camera uses for this profile. The entity channel stays put."""
+        if self.sunapi_channel is not None:
+            return self.sunapi_channel
+        return self.channel
 
     @property
     def role_label(self) -> str:
         if self.role == "sub":
-            return "Sub"
+            return "Secondary"
         if self.role == "main":
-            return "Main"
+            return "Primary"
         return ""
 
 
@@ -138,7 +146,15 @@ def prepare_controls(snapshot: DeviceSnapshot) -> list[PreparedControl]:
         for stream in snapshot.streams:
             if stream.channel != channel:
                 continue
-            prepared.extend(_profile_controls(snapshot, stream.channel, stream.profile_id, stream.role))
+            prepared.extend(
+                _profile_controls(
+                    snapshot,
+                    stream.channel,
+                    stream.profile_id,
+                    stream.role,
+                    stream.source_channel,
+                )
+            )
         wisestream = _wisestream_control(snapshot, channel)
         if wisestream is not None:
             prepared.append(wisestream)
@@ -207,10 +223,15 @@ def _image_control(
 
 
 def _profile_controls(
-    snapshot: DeviceSnapshot, channel: int, profile_id: int, role: str
+    snapshot: DeviceSnapshot,
+    channel: int,
+    profile_id: int,
+    role: str,
+    sunapi_channel: int | None = None,
 ) -> list[PreparedControl]:
+    read_channel = channel if sunapi_channel is None else sunapi_channel
     flat = snapshot.views.get("videoprofile", {})
-    encoding = lookup_value(flat, channel, "EncodingType", profile_id)
+    encoding = lookup_value(flat, read_channel, "EncodingType", profile_id)
     prefix = _codec_prefix(encoding) if encoding else None
     controls: list[PreparedControl] = []
     for control_id, parameter, codec_specific in PROFILE_FIELDS:
@@ -219,9 +240,9 @@ def _profile_controls(
             if not prefix:
                 continue
             sunapi_name = f"{prefix}.{parameter}"
-        current = lookup_value(flat, channel, sunapi_name, profile_id)
+        current = lookup_value(flat, read_channel, sunapi_name, profile_id)
         if current is None and not codec_specific:
-            current = lookup_value(flat, channel, parameter, profile_id)
+            current = lookup_value(flat, read_channel, parameter, profile_id)
         capability = _profile_capability(snapshot, sunapi_name, parameter, prefix)
         if current is None or capability is None:
             continue
@@ -238,6 +259,7 @@ def _profile_controls(
             capability,
             current,
             True,
+            sunapi_channel=read_channel,
         )
         if control is not None:
             controls.append(control)
@@ -249,13 +271,16 @@ def _profile_has_wisestream(snapshot: DeviceSnapshot, channel: int) -> bool:
     for stream in snapshot.streams:
         if stream.channel != channel:
             continue
-        encoding = lookup_value(flat, channel, "EncodingType", stream.profile_id)
+        read_channel = (
+            stream.channel if stream.source_channel is None else stream.source_channel
+        )
+        encoding = lookup_value(flat, read_channel, "EncodingType", stream.profile_id)
         prefix = _codec_prefix(encoding)
         if prefix and lookup_value(
-            flat, channel, f"{prefix}.WiseStream", stream.profile_id
+            flat, read_channel, f"{prefix}.WiseStream", stream.profile_id
         ):
             return True
-        if lookup_value(flat, channel, "WiseStream", stream.profile_id):
+        if lookup_value(flat, read_channel, "WiseStream", stream.profile_id):
             return True
     return False
 
@@ -313,6 +338,7 @@ def _from_capability(
     capability: ParameterCapability,
     current: str,
     refresh_stream: bool,
+    sunapi_channel: int | None = None,
 ) -> PreparedControl | None:
     options = tuple(capability.options)
     if current not in options and options:
@@ -348,6 +374,7 @@ def _from_capability(
         on_value=on_value,
         off_value=off_value,
         refresh_stream=refresh_stream,
+        sunapi_channel=sunapi_channel,
     )
 
 

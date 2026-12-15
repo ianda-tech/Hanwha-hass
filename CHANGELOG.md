@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [semantic versions](CONTRIBUTING.md).
 The newest entry is the version in `custom_components/hanwha_vision/manifest.json`.
 
+## [2.2.0] - 2026-12-15
+
+### Added
+
+- Recordings in the Media panel under Hanwha Vision: server or standalone camera, then camera, date, and clip. Each clip shows the time and duration and plays in the browser.
+- Wave footage, bookmarks, and analytics events, played from the server's MP4 endpoint. The session token stays on the request and is not written to the log.
+- SUNAPI timeline search for a camera or NVR that is not behind a configured Wave server, with ffmpeg remuxing the RTSP playback.
+- An **Export recording clip** action that saves an MP4 into the Home Assistant media folder.
+- A `recording` attribute on the last-event sensor.
+- Zone and line names from the camera configuration and from Wave analytics. A line called Gate Line on the Driveway camera is `Driveway Line Crossing - Gate Line`. An unnamed line stays `Line 1`. The entity id does not change when the name does.
+- An administrator sidebar, **Hanwha cameras**, and a device link that open each camera or Wave server web page through Home Assistant. The camera password stays on the server.
+- Last-event times that a camera reports before 2020, or more than five minutes from Home Assistant, are replaced with the time the event arrived. A Clock drift sensor and a Camera clock out of sync problem show the gap, and a repair is raised. Sync time sets that camera's clock from Home Assistant and turns on NTP. It is hidden when the camera has no SUNAPI account, and it does not change the Wave server clock.
+- WiseAI status is Running, Stopped, Not installed, or Built-in. The old WiseAI sensor was a detection summary with a running device class, so a quiet scene read as Not running. An installed app named WiseAI whose status is `Running...`, as on the PND-A9082RV, is Running. Built-in is only when no WiseAI app is listed and the firmware still has it, as on the XNF-A9014R. A stopped Open SDK app gets a Start WiseAI button.
+- Primary and secondary streams follow the recorder's own primary and secondary profile when the camera is on Wave. The profile number is read from the stream URL. On the PND-A9082RV that is profile 2 for primary (H.264) and profile 1 for secondary (MJPEG), and that order is kept even though both pictures are 3840x2160. A direct camera still uses picture size: the largest is primary and the smallest H.264 is secondary. Codec, resolution, frame rate, bitrate, GOP and bitrate-control entities use that same profile. Visible names are Primary codec, Primary resolution, and so on. Entity ids such as `_ch0_main` stay the same when the profile number changes. A repair is raised when the secondary stream is not a lower resolution than the primary. Diagnostic sensors show Primary resolution and Secondary resolution.
+- Sub streams play again. On a direct camera the low stream is the H.264 profile from `videoprofile`, at `profileN/media.smp`, with the sensor number in the path on a multi-channel camera such as the XNF-A9014R. On a Wave camera that answers SUNAPI, that same profile is used with the camera's own account. A camera that only exists in Wave uses `rtsp://server:7001/{id}?stream=1` and the Wave session token, which is sent as a header and is not written into the URL. Entity ids are unchanged.
+
 ## [2.1.2] - 2026-12-15
 
 ### Fixed

@@ -81,13 +81,13 @@
       "init": {
         "description": "Streams and diagnostic sensors. Event monitoring stays on.",
         "data": {
-          "enable_sub_stream": "Sub stream",
+          "enable_sub_stream": "Secondary stream",
           "enable_diagnostic_sensors": "Diagnostic device sensors",
           "allow_configuration_changes": "Allow configuration changes",
           "ai_auto_off_seconds": "Detection auto-off"
         },
         "data_description": {
-          "enable_sub_stream": "Expose the lower-resolution live profile as a second camera.",
+          "enable_sub_stream": "Show the secondary stream as a second camera. The entity id stays the same.",
           "enable_diagnostic_sensors": "Expose model, firmware, CGI version and Open SDK version.",
           "allow_configuration_changes": "Show day/night, image, and stream profile controls. New installs leave this off. Changes are sent one at a time and read back.",
           "ai_auto_off_seconds": "Seconds a person, face, plate or vehicle detection stays on after the last report. Those events often never send a clear. 0 keeps the last report. Motion, lines and intrusion still follow the camera."
@@ -199,16 +199,19 @@
       "alarm_output": {
         "name": "Alarm output {number}"
       },
-      "wiseai": {
-        "name": "WiseAI"
+      "wiseai_detection": {
+        "name": "WiseAI detection"
+      },
+      "clock": {
+        "name": "Camera clock out of sync"
       }
     },
     "camera": {
-      "main": {
-        "name": "Main stream"
+      "primary": {
+        "name": "Primary"
       },
-      "sub": {
-        "name": "Sub stream"
+      "secondary": {
+        "name": "Secondary"
       }
     },
     "sensor": {
@@ -223,6 +226,21 @@
       },
       "opensdk_version": {
         "name": "Open SDK version"
+      },
+      "clock_drift": {
+        "name": "Clock drift"
+      },
+      "stream_resolution": {
+        "name": "{role} resolution"
+      },
+      "wiseai": {
+        "name": "WiseAI",
+        "state": {
+          "running": "Running",
+          "stopped": "Stopped",
+          "not_installed": "Not installed",
+          "built_in": "Built-in"
+        }
       },
       "event_stream": {
         "name": "Event stream",
@@ -503,12 +521,28 @@
       "analytics": {
         "name": "Analytics"
       }
+    },
+    "button": {
+      "sync_time": {
+        "name": "Sync time"
+      },
+      "start_wiseai": {
+        "name": "Start WiseAI"
+      }
     }
   },
   "issues": {
+    "clock_out_of_sync": {
+      "title": "Camera clock is out of sync",
+      "description": "{name} reported {device_time}. That is before 2020 or more than five minutes from Home Assistant, so the last-event time uses the time the event arrived. Use Sync time to set the camera clock and turn on NTP."
+    },
     "no_camera_controls": {
       "title": "Camera controls were not created",
       "description": "Allow configuration changes is on, but {model} did not return image or video-profile settings this integration can use. Diagnostics shows profile_count, capability_count and view_keys. The account may not be allowed to read attributes.cgi, or the response did not include ranges."
+    },
+    "secondary_not_lower": {
+      "title": "Secondary stream is not a lower resolution",
+      "description": "{name} keeps the primary and secondary profiles from the recorder. Secondary is {secondary}, which is not a lower resolution than primary {primary}. The streams were left in that order."
     }
   }
 }
