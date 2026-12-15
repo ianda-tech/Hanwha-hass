@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET
 from typing import Any
+from yarl import URL
 
 from .models import (
     AnalyticsRule,
@@ -339,18 +340,109 @@ def policies_from_flat(flat: dict[str, str]) -> list[ProfilePolicy]:
     return policies
 
 
-def stream_uri_from_flat(flat: dict[str, str], text: str) -> str | None:
-    """Return the first ``rtsp://`` URI in a streamuri response."""
+def stream_uri_from_flat(
+    flat: dict[str, str],
+    text: str,
+    *,
+    channel: int | None = None,
+    profile_id: int | None = None,
+) -> str | None:
+    """Return the RTSP URI for the requested profile.
+
+    A camera sometimes lists every profile in one response. The first URI is
+    then the main profile, and the sub stream would play the wrong one.
+    """
+    wanted: list[str] = []
+    others: list[str] = []
     for key, value in flat.items():
+        if not value.lower().startswith("rtsp:"):
+            continue
         leaf = key.rsplit(".", 1)[-1].lower()
-        if leaf in {"uri", "streamuri"} and value.lower().startswith("rtsp:"):
-            return value
-        if value.lower().startswith("rtsp:"):
-            return value
+        if leaf not in {"uri", "streamuri"} and "uri" not in leaf:
+            continue
+        if _key_matches_profile(key, channel, profile_id) or (
+            profile_id is not None and f"profile{profile_id}" in value.lower()
+        ):
+            wanted.append(value)
+        else:
+            others.append(value)
+    if wanted:
+        return wanted[0]
+    if profile_id is None and others:
+        return others[0]
     for token in text.split():
-        if token.lower().startswith("rtsp:"):
+        if token.lower().startswith("rtsp:") and (
+            profile_id is None or f"profile{profile_id}" in token.lower()
+        ):
             return token.strip()
+    if profile_id is None and others:
+        return others[0]
     return None
+
+
+def _key_matches_profile(key: str, channel: int | None, profile_id: int | None) -> bool:
+    if profile_id is None:
+        return False
+    lowered = key.lower()
+    if f"profile.{profile_id}." not in lowered and not lowered.endswith(
+        f"profile.{profile_id}"
+    ):
+        return False
+    if channel is None:
+        return True
+    return f"channel.{channel}." in lowered
+
+
+def canonical_rtsp(
+    host: str,
+    channel: int,
+    profile_id: int,
+    *,
+    multi: bool,
+    nvr: bool,
+    port: int = 554,
+) -> str:
+    """Build the RTSP path Hanwha documents for this profile.
+
+    A single sensor uses ``/profileN/media.smp``. A multi-sensor camera puts
+    the sensor number first, starting at 0. An NVR uses ``LiveChannel``.
+    """
+    if nvr:
+        return f"rtsp://{host}:{port}/LiveChannel/{channel}/media.smp/profile={profile_id}"
+    if multi:
+        return f"rtsp://{host}:{port}/{channel}/profile{profile_id}/media.smp"
+    return f"rtsp://{host}:{port}/profile{profile_id}/media.smp"
+
+
+def align_rtsp(
+    uri: str | None,
+    *,
+    host: str,
+    channel: int,
+    profile_id: int,
+    multi: bool,
+    nvr: bool,
+) -> str:
+    """Keep a camera URI when it already names this profile, else build one."""
+    fallback = canonical_rtsp(
+        host, channel, profile_id, multi=multi, nvr=nvr
+    )
+    if not uri or not uri.lower().startswith("rtsp:"):
+        return fallback
+    lowered = uri.lower()
+    if nvr:
+        if f"/livechannel/{channel}/" in lowered and f"profile={profile_id}" in lowered:
+            return uri
+        return fallback
+    if f"profile{profile_id}" not in lowered and f"profile={profile_id}" not in lowered:
+        return fallback
+    if multi and f"/{channel}/" not in URL(uri).path:
+        path = URL(uri).path
+        marker = path.lower().find("/profile")
+        if marker >= 0:
+            return str(URL(uri).with_path(f"/{channel}{path[marker:]}"))
+        return fallback
+    return uri
 
 
 def rules_from_flat(flat: dict[str, str]) -> list[AnalyticsRule]:

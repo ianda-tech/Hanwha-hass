@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from yarl import URL
 
 from homeassistant.components.camera import Camera, CameraEntityFeature
@@ -32,6 +34,43 @@ async def async_setup_entry(
             _cameras_for(entry, binding, snapshot, include_sub, channel_device)
         )
     async_add_entities(entities)
+
+
+def authorized_stream_url(
+    endpoint: StreamEndpoint,
+    *,
+    username: str | None,
+    password: str | None,
+) -> str | None:
+    """Return the URL ffmpeg opens.
+
+    A stream that carries a Wave session token uses RTSPS and does not embed
+    the password. The token itself is sent as a header. A camera profile uses
+    that camera's account when the endpoint has one, otherwise the config
+    entry account. ``?stream=1`` is preserved.
+    """
+    try:
+        url = URL(endpoint.uri)
+    except ValueError:
+        return None
+    if endpoint.token:
+        if url.scheme == "rtsp":
+            url = url.with_scheme("rtsps")
+        return str(url)
+    user = endpoint.username or username
+    secret = endpoint.password if endpoint.username else password
+    if user:
+        url = url.with_user(user)
+    if secret:
+        url = url.with_password(secret)
+    return str(url)
+
+
+def stream_auth_header(endpoint: StreamEndpoint | None) -> str | None:
+    """Bearer header for a Wave stream. None when the stream has no token."""
+    if endpoint is None or not endpoint.token:
+        return None
+    return f"Authorization: Bearer {endpoint.token}\r\n"
 
 
 def _cameras_for(entry, binding, snapshot, include_sub, channel_device):
@@ -102,29 +141,82 @@ class HanwhaCamera(CoordinatorEntity[HanwhaCoordinator], Camera):
         endpoint = self._current_endpoint()
         if endpoint is None:
             return None
-        username = self._entry.data["username"]
-        password = self._entry.data["password"]
-        try:
-            url = URL(endpoint.uri)
-        except ValueError:
-            return None
-        return str(url.with_user(username).with_password(password))
+        return authorized_stream_url(
+            endpoint,
+            username=self._entry.data.get("username"),
+            password=self._entry.data.get("password"),
+        )
+
+    async def async_create_stream(self):
+        """Open the stream, adding the Wave session token as a header.
+
+        The token is not placed in the URL, so it does not end up in a log
+        line or an entity attribute. Digest credentials, when this stream
+        uses them, stay in the URL ffmpeg already expects.
+        """
+        endpoint = self._current_endpoint()
+        header = stream_auth_header(endpoint)
+        if not header:
+            return await super().async_create_stream()
+        from homeassistant.components.camera.prefs import DATA_CAMERA_PREFS
+        from homeassistant.components.stream import ATTR_SETTINGS, ATTR_STREAMS
+        from homeassistant.components.stream import DOMAIN as STREAM_DOMAIN
+        from homeassistant.components.stream import Stream
+
+        if STREAM_DOMAIN not in self.hass.config.components:
+            return await super().async_create_stream()
+        if not self._create_stream_lock:
+            self._create_stream_lock = asyncio.Lock()
+        async with self._create_stream_lock:
+            if self.stream:
+                return self.stream
+            source = await self.stream_source()
+            if not source:
+                return None
+            self.stream = Stream(
+                self.hass,
+                source,
+                pyav_options={
+                    "rtsp_flags": "prefer_tcp",
+                    "stimeout": "5000000",
+                    "headers": header,
+                },
+                stream_settings=self.hass.data[STREAM_DOMAIN][ATTR_SETTINGS],
+                dynamic_stream_settings=await self.hass.data[
+                    DATA_CAMERA_PREFS
+                ].get_dynamic_stream_settings(self.entity_id),
+                stream_label=self.entity_id,
+            )
+            self.hass.data[STREAM_DOMAIN][ATTR_STREAMS].append(self.stream)
+            self.stream.set_update_callback(self.async_write_ha_state)
+            return self.stream
 
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
         """Return a JPEG from ``video.cgi`` snapshot. Width and height are ignored."""
         endpoint = self._current_endpoint()
-        profile = endpoint.profile_id if endpoint else None
+        profile = None
+        if endpoint is not None and endpoint.username:
+            profile = endpoint.profile_id
         try:
-            return await self.coordinator.client.get_snapshot(
-                self._channel, profile
-            )
+            return await self._snapshot(profile)
         except (SunapiAuthError, SunapiAccountLocked):
             self._entry.async_start_reauth(self.hass)
             return None
         except SunapiError:
             return None
+
+    async def _snapshot(self, profile: int | None) -> bytes | None:
+        client = self.coordinator.client
+        try:
+            return await client.get_snapshot(self._channel, profile)
+        except (SunapiAuthError, SunapiAccountLocked):
+            raise
+        except SunapiError:
+            if profile is None:
+                raise
+            return await client.get_snapshot(self._channel, None)
 
     def _current_endpoint(self) -> StreamEndpoint | None:
         data = self.coordinator.data

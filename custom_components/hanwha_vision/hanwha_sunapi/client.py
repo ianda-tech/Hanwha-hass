@@ -54,6 +54,7 @@ from .parse import (
     object_types_from_flat,
     parse_body,
     policies_from_flat,
+    align_rtsp,
     profiles_from_flat,
     rules_from_flat,
     stream_uri_from_flat,
@@ -241,7 +242,12 @@ class SunapiClient:
         result = await self.request(
             "media.cgi", submenu="streamuri", action="view", params=params
         )
-        uri = stream_uri_from_flat(result.flat, result.text or "")
+        uri = stream_uri_from_flat(
+            result.flat,
+            result.text or "",
+            channel=channel,
+            profile_id=profile_id,
+        )
         if not uri:
             raise SunapiResponseError(
                 f"Camera did not return an RTSP URI for channel {channel} "
@@ -384,9 +390,10 @@ class SunapiClient:
         alarm_raw = await self._optional(self._read_alarms(), default=([], []))
         object_types = await self._optional(self._read_object_types(), default=[])
         streams: list[StreamEndpoint] = []
-        for channel, role, profile_id in select_main_and_sub(
-            profiles or [], policies or []
-        ):
+        chosen = select_main_and_sub(profiles or [], policies or [])
+        multi = len({channel for channel, _role, _profile in chosen}) > 1
+        for channel, role, profile_id in chosen:
+            uri: str | None = None
             try:
                 uri = await self.get_stream_uri(
                     channel, profile_id, nvr=device.is_nvr
@@ -398,10 +405,19 @@ class SunapiClient:
                     profile_id,
                     err,
                 )
-                continue
             streams.append(
                 StreamEndpoint(
-                    channel=channel, role=role, profile_id=profile_id, uri=uri
+                    channel=channel,
+                    role=role,
+                    profile_id=profile_id,
+                    uri=align_rtsp(
+                        uri,
+                        host=self.host,
+                        channel=channel,
+                        profile_id=profile_id,
+                        multi=multi,
+                        nvr=device.is_nvr,
+                    ),
                 )
             )
         alarm_inputs, alarm_outputs = alarm_raw or ([], [])

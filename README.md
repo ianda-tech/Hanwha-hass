@@ -115,7 +115,7 @@ Five bad logins can block the account on the camera (HTTP 490). If that happens:
 1. Wait until the camera clears the block. Do not keep submitting the form.
 2. Open the reauthentication repair and submit the correct password **once**.
 
-The options flow can hide the sub stream and the model, firmware, CGI, and Open SDK sensors. It also holds **Allow configuration changes** (off for a new install) and **Detection auto-off** (10 seconds). The event stream itself always runs.
+The sub stream is the camera's low H.264 profile (`profileN/media.smp`, with the sensor number first on a multi-channel camera such as the XNF-A9014R). A Hanwha camera on Wave uses that profile and the camera account. A camera that only exists in Wave uses the server's low stream, `?stream=1`, and the Wave session token stays in the request header. The options flow can hide the sub stream and the model, firmware, CGI, and Open SDK sensors. It also holds **Allow configuration changes** (off for a new install) and **Detection auto-off** (10 seconds). The event stream itself always runs.
 
 DHCP discovery matches the Hanwha OUIs `e4:30:22` and `00:09:18`. Zeroconf is also watched for Hanwha and Wisenet announcements. A discovered camera is shown as `Hanwha Vision PNM-9085RQZ (192.168.1.50)`. A discovered Wave server is shown as `Wave server (192.168.1.10)`. The model is read before sign-in when the camera allows it.
 

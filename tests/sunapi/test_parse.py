@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 
 from hanwha_sunapi.events import dedupe_events, parse_event_document
-from hanwha_sunapi.models import HanwhaEvent, select_main_and_sub
+from hanwha_sunapi.models import HanwhaEvent, ProfilePolicy, VideoProfile, select_main_and_sub
 from hanwha_sunapi.parse import (
     alarms_from_flat,
     attribute_flags_from_xml,
@@ -23,6 +23,8 @@ from hanwha_sunapi.parse import (
     policies_from_flat,
     profiles_from_flat,
     rules_from_flat,
+    align_rtsp,
+    canonical_rtsp,
     stream_uri_from_flat,
     wiseai_from_flat,
 )
@@ -64,9 +66,42 @@ def test_profiles_select_main_and_sub() -> None:
         (0, "main", 2),
         (0, "sub", 3),
     ]
+    mjpeg = VideoProfile(
+        channel=0, profile_id=4, name="MJPEG", encoding="MJPEG", resolution="640x480"
+    )
+    mjpeg_policy = [
+        ProfilePolicy(channel=0, live_profile=4, network_profile=4),
+    ]
+    assert select_main_and_sub([*profiles, mjpeg], mjpeg_policy) == [
+        (0, "main", 2),
+        (0, "sub", 3),
+    ]
     payload = _json("streamuri.json")
     assert stream_uri_from_flat(flatten(payload), "") == (
         "rtsp://192.0.2.10:554/profile2/media.smp"
+    )
+    both = {
+        "Channel.0.Profile.2.URI": "rtsp://192.0.2.10:554/profile2/media.smp",
+        "Channel.0.Profile.3.URI": "rtsp://192.0.2.10:554/profile3/media.smp",
+        "Channel.1.Profile.3.URI": "rtsp://192.0.2.10:554/1/profile3/media.smp",
+    }
+    assert (
+        stream_uri_from_flat(both, "", channel=0, profile_id=3)
+        == "rtsp://192.0.2.10:554/profile3/media.smp"
+    )
+    assert canonical_rtsp("192.0.2.10", 1, 3, multi=True, nvr=False) == (
+        "rtsp://192.0.2.10:554/1/profile3/media.smp"
+    )
+    assert (
+        align_rtsp(
+            "rtsp://192.0.2.10:554/profile3/media.smp",
+            host="192.0.2.10",
+            channel=1,
+            profile_id=3,
+            multi=True,
+            nvr=False,
+        )
+        == "rtsp://192.0.2.10:554/1/profile3/media.smp"
     )
 
 
