@@ -98,7 +98,7 @@
   "entity": {
     "binary_sensor": {
       "motion": {
-        "name": "Any motion"
+        "name": "Motion"
       },
       "tamper": {
         "name": "Tamper"
@@ -107,40 +107,40 @@
         "name": "Audio"
       },
       "person": {
-        "name": "Any person"
+        "name": "Person"
       },
       "vehicle": {
-        "name": "Any vehicle"
+        "name": "Vehicle"
       },
       "face": {
-        "name": "Any face"
+        "name": "Face"
       },
       "license_plate": {
-        "name": "Any licence plate"
+        "name": "Licence plate"
       },
       "line_crossing": {
-        "name": "Any line crossing"
+        "name": "Line crossing"
       },
       "tailgating": {
-        "name": "Any tailgating"
+        "name": "Tailgating"
       },
       "intrusion": {
-        "name": "Any intrusion"
+        "name": "Intrusion"
       },
       "loitering": {
-        "name": "Any loitering"
+        "name": "Loitering"
       },
       "enter": {
-        "name": "Any enter"
+        "name": "Enter"
       },
       "exit": {
-        "name": "Any exit"
+        "name": "Exit"
       },
       "appear": {
-        "name": "Any appear"
+        "name": "Appear"
       },
       "disappear": {
-        "name": "Any disappear"
+        "name": "Disappear"
       },
       "defocus": {
         "name": "Defocus"
@@ -161,19 +161,19 @@
         "name": "Glass break"
       },
       "vehicle_bicycle": {
-        "name": "Any bicycle"
+        "name": "Bicycle"
       },
       "vehicle_car": {
-        "name": "Any car"
+        "name": "Car"
       },
       "vehicle_motorcycle": {
-        "name": "Any motorcycle"
+        "name": "Motorcycle"
       },
       "vehicle_bus": {
-        "name": "Any bus"
+        "name": "Bus"
       },
       "vehicle_truck": {
-        "name": "Any truck"
+        "name": "Truck"
       },
       "slip_and_fall": {
         "name": "Slip and fall"

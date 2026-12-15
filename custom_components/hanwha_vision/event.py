@@ -85,6 +85,7 @@ class HanwhaAnalyticsEvent(HanwhaEntity, EventEntity):
             entry, channel=channel, channel_device=channel_device, binding=binding
         )
         self._attr_unique_id = f"{self._identifier}_ch{channel}_analytics"
+        self._suggest("event", "analytics")
 
     @property
     def available(self) -> bool:

@@ -14,7 +14,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import OPT_DIAGNOSTICS
 from .hanwha_sunapi.parse import wiseai_install_state
 from .coordinator import HanwhaCoordinator
-from .entity import _identifier, build_device_info
+from .entity import _identifier, build_device_info, suggest_entity_id
 from .recordings import media_uri
 from .runtime import HanwhaConfigEntry
 
@@ -97,8 +97,9 @@ class _HanwhaSensor(CoordinatorEntity[HanwhaCoordinator], SensorEntity):
         self._attr_translation_key = key
         self._attr_unique_id = f"{identifier}_{key}"
         self._attr_device_info = build_device_info(
-            snapshot, entry, channel=None, channel_device=False
+            snapshot, entry, channel=None, channel_device=False, hass=coordinator.hass
         )
+        suggest_entity_id(self, "sensor", snapshot.device.device_name, key)
 
     async def async_added_to_hass(self) -> None:
         """Also refresh when the event stream connects or drops."""
@@ -183,9 +184,16 @@ class HanwhaResolutionSensor(_HanwhaSensor):
         self._channel = channel
         self._role = role
         self._attr_translation_key = "stream_resolution"
+        label = "primary" if role == "main" else "secondary"
         self._attr_translation_placeholders = {
             "role": "Primary" if role == "main" else "Secondary",
         }
+        suggest_entity_id(
+            self,
+            "sensor",
+            self.coordinator.data.device.device_name,
+            f"{label}_resolution",
+        )
 
     @property
     def native_value(self) -> str | None:

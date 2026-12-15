@@ -15,6 +15,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 
+from .background import schedule_background
 from .clock import assess_clock
 from .const import DEFAULT_AI_AUTO_OFF, DOMAIN, EVENT_HANWHA_VISION, OPT_AI_AUTO_OFF
 from .hanwha_sunapi.client import SunapiClient
@@ -62,6 +63,7 @@ class HanwhaEventListener:
         self._unknown: deque[str] = deque(maxlen=50)
         self._stop = asyncio.Event()
         self._task: asyncio.Task | None = None
+        self._start_unsub = None
         self._refresh_scheduled = False
         self._off_tasks: dict[tuple[Any, ...], asyncio.Task] = {}
         self._off_generation: dict[tuple[Any, ...], int] = {}
@@ -144,10 +146,23 @@ class HanwhaEventListener:
         return _remove
 
     def async_start(self) -> None:
-        """Start the stream in a background task owned by the config entry."""
-        self._task = self.entry.async_create_background_task(
-            self.hass, self._run(), name="hanwha_vision_event_stream"
-        )
+        """Start the stream after Home Assistant is running.
+
+        A task created while the config entry is still setting up is waited
+        on at boot. The loop is unchanged; only when it is created moves.
+        """
+        if self._task is not None or self._start_unsub is not None:
+            return
+
+        def _launch() -> None:
+            self._start_unsub = None
+            if self._stop.is_set() or self._task is not None:
+                return
+            self._task = self.entry.async_create_background_task(
+                self.hass, self._run(), name="hanwha_vision_event_stream"
+            )
+
+        self._start_unsub = schedule_background(self.hass, self.entry, _launch)
 
     @property
     def auto_off_seconds(self) -> float:
@@ -161,6 +176,10 @@ class HanwhaEventListener:
     async def async_stop(self) -> None:
         """Stop the stream."""
         self._stop.set()
+        unsub = self._start_unsub
+        self._start_unsub = None
+        if unsub is not None:
+            unsub()
         for task in list(self._off_tasks.values()):
             task.cancel()
         self._off_tasks.clear()

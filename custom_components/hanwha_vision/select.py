@@ -31,6 +31,8 @@ async def async_setup_entry(
 class HanwhaSelect(HanwhaConfigEntity, SelectEntity):
     """One camera enumeration."""
 
+    _entity_domain = "select"
+
     def __init__(self, entry: HanwhaConfigEntry, control, binding=None) -> None:
         super().__init__(entry, control, binding)
         options = list(control.options)

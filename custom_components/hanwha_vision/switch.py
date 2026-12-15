@@ -31,6 +31,8 @@ async def async_setup_entry(
 class HanwhaSwitch(HanwhaConfigEntity, SwitchEntity):
     """A two-value camera setting, using the camera's own on and off strings."""
 
+    _entity_domain = "switch"
+
     @property
     def is_on(self) -> bool | None:
         current = self._current()

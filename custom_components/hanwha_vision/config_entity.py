@@ -10,7 +10,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .controls import PreparedControl, lookup_value
 from .coordinator import HanwhaCoordinator
-from .entity import _identifier, build_device_info
+from .entity import _identifier, build_device_info, suggest_entity_id
 from .hanwha_sunapi.errors import SunapiError
 from .runtime import HanwhaConfigEntry
 
@@ -52,6 +52,12 @@ class HanwhaConfigEntity(CoordinatorEntity[HanwhaCoordinator]):
             channel_device=snapshot.device.is_nvr,
             hass=self.coordinator.hass,
         )
+        domain = getattr(self, "_entity_domain", None)
+        if domain:
+            thing = control.translation_key or control.control_id
+            if control.role:
+                thing = f"{control.role}_{thing}"
+            suggest_entity_id(self, domain, snapshot.device.device_name, thing)
 
     def _current(self) -> str | None:
         data = self.coordinator.data

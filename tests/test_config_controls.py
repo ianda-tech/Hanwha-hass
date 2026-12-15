@@ -67,7 +67,7 @@ async def test_config_entities_stay_hidden_until_enabled(
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    assert hass.states.get("select.front_gate_day_night_mode") is None
+    assert hass.states.get("select.front_gate_day_night") is None
 
 
 async def test_day_night_select_writes_and_reads_back(
@@ -80,20 +80,20 @@ async def test_day_night_select_writes_and_reads_back(
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    state = hass.states.get("select.front_gate_day_night_mode")
+    state = hass.states.get("select.front_gate_day_night")
     assert state is not None
     assert state.state == "auto"
     assert state.attributes["options"] == ["auto", "color", "bw"]
     await hass.services.async_call(
         "select",
         "select_option",
-        {"entity_id": "select.front_gate_day_night_mode", "option": "color"},
+        {"entity_id": "select.front_gate_day_night", "option": "color"},
         blocking=True,
     )
     await hass.async_block_till_done()
     assert fake.writes[-1]["params"]["DayNightMode"] == "Color"
     assert fake.writes[-1]["action"] == "set"
-    assert hass.states.get("select.front_gate_day_night_mode").state == "color"
+    assert hass.states.get("select.front_gate_day_night").state == "color"
 
 
 async def test_rejected_write_keeps_the_previous_state(
@@ -120,10 +120,10 @@ async def test_rejected_write_keeps_the_previous_state(
         await hass.services.async_call(
             "select",
             "select_option",
-            {"entity_id": "select.front_gate_day_night_mode", "option": "bw"},
+            {"entity_id": "select.front_gate_day_night", "option": "bw"},
             blocking=True,
         )
-    assert hass.states.get("select.front_gate_day_night_mode").state == "auto"
+    assert hass.states.get("select.front_gate_day_night").state == "auto"
 
 
 def test_every_control_key_has_a_name_on_each_platform() -> None:

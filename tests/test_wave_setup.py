@@ -175,6 +175,13 @@ async def test_wave_names_survive_reload_without_new_entities(
         data={**_user_input(host="192.0.2.5", port=7001, use_ssl=True), CONF_CONNECTION: CONNECTION_WAVE},
     )
     entry.add_to_hass(hass)
+    er.async_get(hass).async_get_or_create(
+        "binary_sensor",
+        DOMAIN,
+        "cam-inside_ch0_motion",
+        suggested_object_id="3_front_gate_inside_any_motion",
+        config_entry=entry,
+    )
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
@@ -204,6 +211,12 @@ async def test_wave_names_survive_reload_without_new_entities(
     assert not server_url.startswith("rtsp")
     assert by_name["Gate RTSP"].via_device_id == by_name["DARSO-KSDE-WAVE"].id
     registry = er.async_get(hass)
+    kept = registry.async_get_entity_id(
+        "binary_sensor", DOMAIN, "cam-inside_ch0_motion"
+    )
+    assert kept == "binary_sensor.3_front_gate_inside_any_motion"
+    created = registry.async_get_entity_id("camera", DOMAIN, "cam-inside_ch0_main")
+    assert created == "camera.front_gate_inside_main"
     main = registry.async_get_entity_id("camera", DOMAIN, "cam-rtsp_ch0_main")
     assert main is not None
     assert hass.states.get(main) is not None
@@ -259,6 +272,41 @@ def test_device_info_drops_a_stream_url() -> None:
     broken = SimpleNamespace(data={"host": "", "port": 80, "use_ssl": False})
     broken_info = build_device_info(snapshot, broken, channel=0, channel_device=False)
     assert broken_info["configuration_url"] is None
+
+
+async def test_setup_does_not_wait_for_the_event_poll(hass: HomeAssistant) -> None:
+    """Boot returns while the Wave poll is still unstarted, then the poll begins."""
+    from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+    from homeassistant.core import CoreState
+
+    entry = MockConfigEntry(domain=DOMAIN, data={"host": "192.0.2.5"})
+    entry.add_to_hass(hass)
+    server = WaveServer("192.0.2.5", port=7001, username="wave", password="secret")
+    entered = asyncio.Event()
+    hold = hass.loop.create_future()
+
+    async def _poll() -> None:
+        entered.set()
+        await hold
+
+    server._poll_events = _poll  # type: ignore[method-assign]
+    hass.set_state(CoreState.starting)
+    server.start_events(hass, entry)
+    await asyncio.wait_for(hass.async_block_till_done(), timeout=2)
+    assert not entered.is_set()
+    assert server._task is None
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+    await asyncio.wait_for(entered.wait(), timeout=2)
+    task = server._task
+    try:
+        assert task is not None
+        assert not task.done()
+    finally:
+        await server.close()
+        if task is not None:
+            with suppress(asyncio.CancelledError):
+                await task
 
 
 async def test_wave_event_poll_does_not_block_startup(hass: HomeAssistant) -> None:

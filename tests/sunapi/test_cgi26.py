@@ -187,8 +187,8 @@ def test_rule_names_use_the_configured_zone_and_keep_the_index() -> None:
         human_rule_name("vehicle", "ObjectDetectionRule-0", sub_type="ObjectDetection")
         == "Vehicle - Object Detection"
     )
-    assert human_rule_name("intrusion", "name1", rule_id="1") == "Area 1"
-    assert human_rule_name("tailgating", "name1", rule_id="2") == "Line 2"
+    assert human_rule_name("intrusion", "name1", rule_id="1") == "Intrusion - Area 1"
+    assert human_rule_name("tailgating", "name1", rule_id="2") == "Tailgating - Line 2"
     assert human_rule_name("line_crossing", "FrontYard") == "Line Crossing - Front Yard"
     assert human_rule_name(
         "line_crossing", "Gate Line", camera_name="Driveway", rule_id="1"

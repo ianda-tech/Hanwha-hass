@@ -251,7 +251,7 @@ async def test_diagnostics_redact_secrets(hass: HomeAssistant, monkeypatch) -> N
 
 
 async def test_person_icon_and_any_person_name(hass: HomeAssistant, monkeypatch) -> None:
-    """Person is not an occupancy house icon, and the aggregate says Any person."""
+    """Person is not an occupancy house icon, and the aggregate says Person."""
     patch_sunapi(monkeypatch)
     entry = _entry()
     entry.add_to_hass(hass)
@@ -260,7 +260,8 @@ async def test_person_icon_and_any_person_name(hass: HomeAssistant, monkeypatch)
     person = hass.states.get(_entity_id(hass, "binary_sensor", "SYNTHETIC0001_ch0_person"))
     assert person.attributes.get("icon") == "mdi:account"
     assert person.attributes.get("device_class") != "occupancy"
-    assert "Any person" in person.attributes["friendly_name"]
+    assert "Person" in person.attributes["friendly_name"]
+    assert "Any person" not in person.attributes["friendly_name"]
 
 
 async def test_rule_name_is_human_and_survives_reload(

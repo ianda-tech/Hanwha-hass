@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [semantic versions](CONTRIBUTING.md).
 The newest entry is the version in `custom_components/hanwha_vision/manifest.json`.
 
+## [2.3.1] - 2026-12-15
+
+### Fixed
+
+- Home Assistant startup no longer waits on `WaveServer._poll_events` or the camera event stream. Those loops start after Home Assistant is running, still as config-entry background tasks.
+- New entities use a short name without "Any", and an entity id of `<camera>_<thing>` with the leading camera number and a `front_yard_` or `alfresco_` zone prefix removed. The device name keeps the number, for example `5. Garage Entry Motion` and `binary_sensor.garage_entry_motion`. Existing registry entries keep their unique ids and any id or name already set.
+
 ## [2.3.0] - 2026-12-15
 
 ### Added
