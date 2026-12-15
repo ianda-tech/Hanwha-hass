@@ -33,6 +33,9 @@ from .const import (
     DEFAULT_AI_AUTO_OFF,
     OPT_AI_AUTO_OFF,
     OPT_ALLOW_CONFIG,
+    OPT_CAMERA_ADMIN_ID,
+    OPT_CAMERA_ADMIN_PASSWORD,
+    OPT_CAMERA_ADMIN_USER,
     OPT_DIAGNOSTICS,
     OPT_SUB_STREAM,
 )
@@ -435,7 +438,9 @@ class HanwhaOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Show the options form."""
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
+            return self.async_create_entry(
+                title="", data=_admin_options(self.config_entry.options, user_input)
+            )
         options = self.config_entry.options
         return self.async_show_form(
             step_id="init",
@@ -448,6 +453,9 @@ class HanwhaOptionsFlow(OptionsFlow):
                         vol.Required(OPT_AI_AUTO_OFF): vol.All(
                             vol.Coerce(int), vol.Range(min=0, max=300)
                         ),
+                        vol.Optional(OPT_CAMERA_ADMIN_ID, default=""): str,
+                        vol.Optional(OPT_CAMERA_ADMIN_USER, default=""): str,
+                        vol.Optional(OPT_CAMERA_ADMIN_PASSWORD, default=""): str,
                     }
                 ),
                 {
@@ -455,9 +463,46 @@ class HanwhaOptionsFlow(OptionsFlow):
                     OPT_DIAGNOSTICS: options.get(OPT_DIAGNOSTICS, True),
                     OPT_ALLOW_CONFIG: options.get(OPT_ALLOW_CONFIG, False),
                     OPT_AI_AUTO_OFF: options.get(OPT_AI_AUTO_OFF, DEFAULT_AI_AUTO_OFF),
+                    OPT_CAMERA_ADMIN_ID: "",
+                    OPT_CAMERA_ADMIN_USER: options.get(OPT_CAMERA_ADMIN_USER, ""),
+                    OPT_CAMERA_ADMIN_PASSWORD: "",
                 },
             ),
         )
+
+
+def _admin_options(previous: dict, user_input: dict) -> dict:
+    """Store an admin override. A blank password keeps the saved one.
+
+    The password is written only into the config entry. It is not logged.
+    """
+    data = dict(user_input)
+    password = str(data.get(OPT_CAMERA_ADMIN_PASSWORD) or "")
+    username = str(data.get(OPT_CAMERA_ADMIN_USER) or "").strip()
+    device_id = str(data.get(OPT_CAMERA_ADMIN_ID) or "").strip()
+    admins = dict(previous.get("camera_admins") or {})
+    if device_id:
+        saved = admins.get(device_id) if isinstance(admins.get(device_id), dict) else {}
+        if username and not password:
+            password = str(saved.get("password") or "")
+        if username and password:
+            admins[device_id] = {"username": username, "password": password}
+        elif not username:
+            admins.pop(device_id, None)
+        data[OPT_CAMERA_ADMIN_USER] = previous.get(OPT_CAMERA_ADMIN_USER, "")
+        data[OPT_CAMERA_ADMIN_PASSWORD] = previous.get(OPT_CAMERA_ADMIN_PASSWORD, "")
+    else:
+        if username and not password:
+            password = str(previous.get(OPT_CAMERA_ADMIN_PASSWORD) or "")
+        if username and password:
+            data[OPT_CAMERA_ADMIN_USER] = username
+            data[OPT_CAMERA_ADMIN_PASSWORD] = password
+        else:
+            data[OPT_CAMERA_ADMIN_USER] = ""
+            data[OPT_CAMERA_ADMIN_PASSWORD] = ""
+    data["camera_admins"] = admins
+    data[OPT_CAMERA_ADMIN_ID] = ""
+    return data
 
 
 def _normalise_mac(value: str | None) -> str | None:

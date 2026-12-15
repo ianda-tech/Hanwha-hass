@@ -23,6 +23,9 @@ OPT_SUB_STREAM: Final = "enable_sub_stream"
 OPT_DIAGNOSTICS: Final = "enable_diagnostic_sensors"
 OPT_ALLOW_CONFIG: Final = "allow_configuration_changes"
 OPT_AI_AUTO_OFF: Final = "ai_auto_off_seconds"
+OPT_CAMERA_ADMIN_ID: Final = "camera_admin_id"
+OPT_CAMERA_ADMIN_USER: Final = "camera_admin_username"
+OPT_CAMERA_ADMIN_PASSWORD: Final = "camera_admin_password"
 DEFAULT_AI_AUTO_OFF: Final = 10
 
 DEFAULT_PORT: Final = 80

@@ -10,6 +10,7 @@ from hanwha_sunapi.client import SunapiClient
 from hanwha_sunapi.errors import (
     SunapiAccountLocked,
     SunapiAuthError,
+    SunapiPermissionError,
     SunapiReadOnlyError,
     SunapiResponseError,
 )
@@ -61,11 +62,27 @@ class _Session:
     def __init__(self, script) -> None:
         self.script = script
         self.calls: list[tuple[URL, dict]] = []
+        self.methods: list[str] = []
+        self.bodies: list[bytes | None] = []
         self.closed = False
 
     async def get(self, url: URL, headers=None, timeout=None, **_kwargs) -> _Response:
+        self.methods.append("GET")
+        self.bodies.append(None)
         self.calls.append((url, dict(headers or {})))
         step = self.script(url, headers or {})
+        return step
+
+    async def post(self, url: URL, headers=None, data=None, timeout=None, **_kwargs) -> _Response:
+        from urllib.parse import parse_qsl
+
+        self.methods.append("POST")
+        body = data if isinstance(data, bytes) else str(data or "").encode()
+        self.bodies.append(body)
+        self.calls.append((url, dict(headers or {})))
+        parsed = dict(parse_qsl(body.decode(), keep_blank_values=True))
+        shown = url.with_query(parsed) if parsed else url
+        step = self.script(shown, headers or {})
         return step
 
     async def close(self) -> None:
@@ -247,3 +264,104 @@ def test_url_builder_has_no_userinfo() -> None:
     """Credentials travel in the Digest header, not the URL."""
     url = URL("http://127.0.0.1/stw-cgi/system.cgi")
     assert url.user is None
+
+
+_NGINX_401 = (
+    b"<html><head><title>401 Authorization Required</title></head>"
+    b"<body><h1>401 Authorization Required</h1><center>nginx</center></body></html>"
+)
+
+
+def _nginx_challenge(nonce: str = "nonce-1", *, stale: bool = False) -> _Response:
+    stale_field = ', stale="true"' if stale else ""
+    return _Response(
+        401,
+        _NGINX_401,
+        {
+            "WWW-Authenticate": (
+                'Digest realm="iPolis", nonce="'
+                + nonce
+                + '", qop="auth", algorithm=MD5'
+                + stale_field
+            ),
+            "Content-Type": "text/html",
+        },
+    )
+
+
+async def test_a_setting_is_a_digest_post_with_a_fresh_nonce(monkeypatch) -> None:
+    """Nginx 401 HTML is answered with Digest on the POST, not basic auth."""
+    seen = {"posts": 0}
+
+    def script(url, headers):
+        if url.query.get("action") == "view":
+            if "Authorization" not in headers:
+                return _nginx_challenge("read-nonce")
+            return _Response(
+                200,
+                b'{"Model":"PND-A9082RV","DeviceType":"NWC"}',
+                {"Content-Type": "application/json"},
+            )
+        seen["posts"] += 1
+        assert "Authorization" not in headers or headers["Authorization"].startswith("Digest ")
+        assert not headers.get("Authorization", "").lower().startswith("basic ")
+        if "Authorization" not in headers:
+            return _nginx_challenge("write-nonce")
+        header = headers["Authorization"]
+        assert 'uri="/stw-cgi/system.cgi"' in header
+        assert "qop=auth" in header
+        assert "nc=00000001" in header
+        assert "nonce=\"write-nonce\"" in header
+        return _Response(200, b"OK", {"Content-Type": "text/plain"})
+
+    session = _install_session(monkeypatch, script)
+    client = SunapiClient("127.0.0.1", port=80, username="admin", password="secret")
+    await client.get_device_info()
+    await client.set_clock(
+        utc_time="2026-12-15 03:40:00",
+        posix_tz="GMT-11",
+        ntp_server="192.168.1.1",
+    )
+    assert "POST" in session.methods
+    post_headers = [
+        headers
+        for method, (_url, headers) in zip(session.methods, session.calls, strict=True)
+        if method == "POST"
+    ]
+    assert post_headers[0].get("Authorization") is None
+    assert post_headers[1]["Authorization"].startswith("Digest ")
+    assert b"msubmenu=date" in session.bodies[session.methods.index("POST")]
+    await client.close()
+
+
+async def test_a_refused_write_does_not_lock_reads(monkeypatch) -> None:
+    """A viewer account keeps reading after a setting is refused."""
+
+    def script(url, headers):
+        if url.query.get("action") == "view":
+            if "Authorization" not in headers:
+                return _nginx_challenge("read-nonce")
+            return _Response(
+                200,
+                b'{"Model":"PND-A9082RV","DeviceType":"NWC"}',
+                {"Content-Type": "application/json"},
+            )
+        if "Authorization" not in headers:
+            return _nginx_challenge("write-nonce")
+        if "stale" not in headers.get("Authorization", ""):
+            return _nginx_challenge("write-nonce-2", stale=True)
+        return _nginx_challenge("write-nonce-3", stale=True)
+
+    session = _install_session(monkeypatch, script)
+    client = SunapiClient("127.0.0.1", port=80, username="viewer", password="secret")
+    await client.get_device_info()
+    with pytest.raises(SunapiPermissionError, match="admin rights"):
+        await client.set_clock(
+            utc_time="2026-12-15 03:40:00",
+            posix_tz="GMT-11",
+            ntp_server="pool.ntp.org",
+        )
+    assert client.auth_blocked is False
+    await client.get_device_info()
+    assert session.methods[-1] == "GET"
+    await client.close()

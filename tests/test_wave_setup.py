@@ -158,7 +158,7 @@ class _Sunapi:
         yield None
 
 
-async def _open(device, username, password, verify_ssl):
+async def _open(device, username, password, verify_ssl, **_kwargs):
     return _Sunapi(device)
 
 
