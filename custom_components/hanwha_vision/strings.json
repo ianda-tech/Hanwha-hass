@@ -1,6 +1,10 @@
 {
   "config": {
+    "flow_title": "{name}",
     "step": {
+      "confirm": {
+        "description": "Set up {name}. A wrong password is tried once. HTTP 490 stops every further sign-in attempt."
+      },
       "user": {
         "description": "Use a dedicated User account. A wrong password is tried once; HTTP 490 stops all further sign-in attempts. For Wisenet Wave, choose that connection and use port 7001.",
         "data": {

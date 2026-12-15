@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [semantic versions](CONTRIBUTING.md).
 The newest entry is the version in `custom_components/hanwha_vision/manifest.json`.
 
+## [2.1.0] - 2026-12-15
+
+### Added
+
+- A discovered camera is labelled with its model and address, for example `Hanwha Vision PNM-9085RQZ (192.168.1.50)`. A discovered Wave server is labelled `Wave server (192.168.1.10)`. The same text is shown on the confirm step. The model is read without a password when the camera allows it, and filled in from device info after sign-in. Zeroconf discovery is included alongside DHCP.
+
 ## [2.0.0] - 2026-12-15
 
 First tagged release. A Wisenet Wave server can be added, and each camera it lists becomes a Home Assistant device.

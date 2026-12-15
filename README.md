@@ -90,7 +90,7 @@ Five bad logins can block the account on the camera (HTTP 490). If that happens:
 
 The options flow can hide the sub stream and the model, firmware, CGI, and Open SDK sensors. It also holds **Allow configuration changes** (off for a new install) and **Detection auto-off** (10 seconds). The event stream itself always runs.
 
-DHCP discovery matches the Hanwha OUIs `e4:30:22` and `00:09:18`.
+DHCP discovery matches the Hanwha OUIs `e4:30:22` and `00:09:18`. Zeroconf is also watched for Hanwha and Wisenet announcements. A discovered camera is shown as `Hanwha Vision PNM-9085RQZ (192.168.1.50)`. A discovered Wave server is shown as `Wave server (192.168.1.10)`. The model is read before sign-in when the camera allows it.
 
 ## Wisenet Wave
 

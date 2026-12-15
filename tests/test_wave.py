@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from custom_components.hanwha_vision.hanwha_wave.client import WaveDevice, WaveServer, devices_from_payload
+from custom_components.hanwha_vision.discovery import discovery_title
 from custom_components.hanwha_vision.names import canonical_rule_id
 from custom_components.hanwha_vision.wave_names import (
     name_from_system_info,
@@ -128,3 +129,15 @@ def test_shared_ip_keeps_two_wave_ids_and_real_models() -> None:
     assert name_from_system_info({"name": "Wisenet Wave"}) is None
     assert canonical_rule_id("01") == "1"
     assert canonical_rule_id("a" * 36) is None
+    assert (
+        discovery_title(kind="camera", ip="192.168.1.50", model="PNM-9085RQZ")
+        == "Hanwha Vision PNM-9085RQZ (192.168.1.50)"
+    )
+    assert (
+        discovery_title(kind="wave", ip="192.168.1.10")
+        == "Wave server (192.168.1.10)"
+    )
+    assert (
+        discovery_title(kind="camera", ip="192.168.1.50", hostname="front-gate.local.")
+        == "front-gate (192.168.1.50)"
+    )
