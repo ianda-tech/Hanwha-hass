@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from custom_components.hanwha_vision.hanwha_sunapi.models import DeviceInfo, DeviceSnapshot
 from custom_components.hanwha_vision.hanwha_wave.client import WaveDevice, WaveServer, devices_from_payload
+from custom_components.hanwha_vision.hanwha_wave.facade import WaveCameraClient, _camera_url, _wave_streams
 from custom_components.hanwha_vision.discovery import discovery_title
 from custom_components.hanwha_vision.names import canonical_rule_id
 from custom_components.hanwha_vision.wave_names import (
@@ -13,6 +15,57 @@ from custom_components.hanwha_vision.wave_names import (
 )
 from custom_components.hanwha_vision.hanwha_wave.events import events_from_wave_records
 from custom_components.hanwha_vision.hanwha_wave.settings import advanced_to_capabilities
+
+
+def _wave_device(device_id: str, url: str | None, *, name: str = "Gate") -> WaveDevice:
+    return WaveDevice(
+        device_id,
+        name,
+        url,
+        "E4-30-22-00-00-10",
+        "XNO-A9084R",
+        "Hanwha",
+        "srv-1",
+        "admin",
+        "camera-secret",
+        None,
+    )
+
+
+def test_rtsp_device_address_is_a_web_link_and_the_stream_stays() -> None:
+    """An RTSP device URL must not become the Home Assistant device link."""
+    device = _wave_device(
+        "cam-1",
+        "rtsp://192.168.1.213:554/0/profile4/media.smp",
+    )
+    wave = WaveServer("192.0.2.5", port=7001, username="wave", password="secret", use_ssl=True)
+    client = WaveCameraClient(wave, device, None)
+    streams = _wave_streams(wave, device)
+    snapshot = client._as_wave_camera(
+        DeviceSnapshot(
+            device=DeviceInfo(model="XNO-A9084R", device_name="Camera"),
+            streams=list(streams),
+        ),
+        streams=streams,
+    )
+    assert snapshot.configuration_url == "http://192.168.1.213:80"
+    assert [stream.uri for stream in snapshot.streams] == [
+        "rtsp://192.0.2.5:7001/cam-1",
+        "rtsp://192.0.2.5:7001/cam-1?stream=1",
+    ]
+    assert "profile4" not in snapshot.streams[0].uri
+    assert "camera-secret" not in (snapshot.configuration_url or "")
+
+
+def test_http_device_address_stays_and_credentials_are_dropped() -> None:
+    """A camera web URL is kept. A password in it is not published."""
+    wave = WaveServer("192.0.2.5", port=7001, username="wave", password="secret")
+    plain = _wave_device("cam-1", "http://192.0.2.20/media.smp")
+    secret = _wave_device("cam-2", "http://admin:camera-secret@192.0.2.20:8080/path?x=1")
+    assert _camera_url(plain, wave) == "http://192.0.2.20/media.smp"
+    assert _camera_url(secret, wave) == "http://192.0.2.20:8080/path?x=1"
+    on_server = _wave_device("cam-3", "rtsp://192.0.2.5:7001/cam-3")
+    assert _camera_url(on_server, wave) is None
 
 
 def test_devices_keep_cameras_and_drop_io_modules() -> None:

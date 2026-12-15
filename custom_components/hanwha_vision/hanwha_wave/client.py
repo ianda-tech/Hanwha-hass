@@ -303,10 +303,17 @@ class WaveServer:
         return self._queues[device_id]
 
     def start_events(self, hass) -> None:
-        """Poll the event log and fan records out to camera queues."""
+        """Poll the event log and fan records out to camera queues.
+
+        This loop runs until the server is closed. A normal task is waited
+        on during startup, so the poll has to be a background task.
+        """
         if self._task is not None:
             return
-        self._task = hass.async_create_task(self._poll_events())
+        self._task = hass.async_create_background_task(
+            self._poll_events(),
+            name="hanwha_vision_wave_events",
+        )
 
     async def iter_device_events(self, device_id: str) -> AsyncIterator[dict[str, Any]]:
         queue = self.subscribe(device_id)

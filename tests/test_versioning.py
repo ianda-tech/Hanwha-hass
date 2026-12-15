@@ -19,10 +19,10 @@ def _versioning():
 
 
 def test_manifest_matches_the_newest_changelog_entry() -> None:
-    """2.0.0 is both the manifest version and the top changelog heading."""
+    """The manifest version and the top changelog heading are the same."""
     module = _versioning()
-    assert module.manifest_version(ROOT) == "2.1.0"
-    assert module.changelog_version(ROOT) == "2.1.0"
+    assert module.manifest_version(ROOT) == "2.1.1"
+    assert module.changelog_version(ROOT) == "2.1.1"
     assert module.main_check() == 0
 
 
@@ -37,9 +37,9 @@ def test_a_release_is_planned_only_when_the_version_changes() -> None:
     """An unchanged manifest does not get another tag."""
     module = _versioning()
     changelog = module.changelog_text(ROOT)
-    assert module.plan_release("2.0.0", "2.1.0", changelog) is not None
-    assert module.plan_release("2.1.0", "2.1.0", changelog) is None
-    assert module.plan_release(None, "2.1.0", changelog) is not None
+    assert module.plan_release("2.1.0", "2.1.1", changelog) is not None
+    assert module.plan_release("2.1.1", "2.1.1", changelog) is None
+    assert module.plan_release(None, "2.1.1", changelog) is not None
 
 
 def test_a_changelog_mismatch_is_rejected() -> None:

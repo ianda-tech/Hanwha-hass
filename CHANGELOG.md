@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [semantic versions](CONTRIBUTING.md).
 The newest entry is the version in `custom_components/hanwha_vision/manifest.json`.
 
+## [2.1.1] - 2026-12-15
+
+### Fixed
+
+- Camera entities add again when a Wave camera's address is an RTSP stream. Home Assistant only accepts an http or https link on the device, and that stream address was rejected before the entity id existed. The stream URL is unchanged. The device link is the camera's web page, or the Wave server's web page when the camera has no http(s) address.
+- The Wave event poll is a background task, so startup no longer waits for it to finish.
+
 ## [2.1.0] - 2026-12-15
 
 ### Added
