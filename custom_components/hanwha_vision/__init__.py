@@ -103,6 +103,9 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                 return
         raise HomeAssistantError("That entity is not a Hanwha Vision camera.")
 
+    from .fisheye import async_register_dewarp_card
+
+    await async_register_dewarp_card(hass)
     hass.services.async_register(DOMAIN, "export_clip", _export)
     hass.services.async_register(DOMAIN, "sync_time", _sync_time)
     return True

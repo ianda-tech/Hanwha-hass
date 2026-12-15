@@ -17,7 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from versioning import CHANGELOG, MANIFEST, plan_release  # noqa: E402
+from versioning import select_releases  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST_PATH = "custom_components/hanwha_vision/manifest.json"
@@ -126,9 +126,9 @@ def main() -> int:
     """Publish only from a push to main on GitHub Actions.
 
     A push that contains more than one manifest bump, such as 2.0.0 and then
-    2.1.0, tags each of those commits. The tag points at the commit that
-    introduced the version, and the notes are the changelog section from that
-    commit.
+    2.1.0, tags each of those versions. The tag points at the last commit in
+    the push that still has that version, and the notes are its changelog
+    section. A commit whose manifest and changelog disagree is skipped.
     """
     if os.environ.get("GITHUB_ACTIONS") != "true":
         print("Not publishing. The release workflow creates the tag when this lands on main.")
@@ -142,24 +142,33 @@ def main() -> int:
     if not token or not repository or not head:
         print("Missing GitHub token, repository, or commit.", file=sys.stderr)
         return 1
-    published = 0
-    for commit in _commits(os.environ.get("BEFORE_SHA", ""), head):
-        current = _version_at(commit)
-        parent = _version_at(f"{commit}~1")
-        changelog = _git_show(commit, "CHANGELOG.md")
-        if current is None or changelog is None:
-            continue
+    before = os.environ.get("BEFORE_SHA", "")
+    entries = [
+        (commit, _version_at(commit), _git_show(commit, "CHANGELOG.md"))
+        for commit in _commits(before, head)
+    ]
+    head_version = _version_at(head)
+    head_log = _git_show(head, "CHANGELOG.md")
+    if head_version and head_log is not None:
+        from versioning import changelog_version_from_text
+
         try:
-            notes = plan_release(parent, current, changelog)
+            top = changelog_version_from_text(head_log)
         except ValueError as err:
             print(err, file=sys.stderr)
             return 1
-        if notes is None:
-            continue
-        publish(repository, current, notes, commit, token)
-        published += 1
-    if published == 0:
+        if top != head_version:
+            print(
+                f"manifest {head_version} does not match changelog {top}",
+                file=sys.stderr,
+            )
+            return 1
+    chosen = select_releases(entries, previous_version(before))
+    if not chosen:
         print("no manifest version change in this push")
+        return 0
+    for sha, version, notes in chosen:
+        publish(repository, version, notes, sha, token)
     return 0
 
 
