@@ -50,15 +50,21 @@
           "username": "Username",
           "password": "Password",
           "use_ssl": "Use HTTPS",
-          "verify_ssl": "Verify SSL certificate"
+          "verify_ssl": "Verify SSL certificate",
+          "connection": "Connection",
+          "camera_username": "Camera username",
+          "camera_password": "Camera password"
         },
         "data_description": {
-          "host": "IP address or hostname of the camera or NVR.",
-          "port": "HTTP port. 80 for HTTP, 443 for HTTPS.",
-          "username": "SUNAPI user.",
+          "host": "IP address or hostname of the camera, NVR, or Wave server.",
+          "port": "80 for a camera, 443 for HTTPS, 7001 for Wisenet Wave.",
+          "username": "Wave login, or the SUNAPI user when the connection is a camera or NVR.",
           "password": "Leave blank to keep the stored password.",
           "use_ssl": "Connect with HTTPS instead of HTTP.",
-          "verify_ssl": "Reject self-signed certificates."
+          "verify_ssl": "Reject self-signed certificates.",
+          "connection": "Keep the connection this entry already uses. Camera or NVR is SUNAPI. Wisenet Wave is the recorder, usually port 7001.",
+          "camera_username": "Camera username. Used for direct camera settings when connecting via Wave.",
+          "camera_password": "Camera password. Leave blank to keep the stored camera password."
         }
       }
     },
@@ -67,6 +73,7 @@
       "invalid_auth": "The username or password was rejected. It will not be retried until you submit again.",
       "account_locked": "The camera blocked this account (HTTP 490). Wait for the lockout to clear, then submit once. The integration will not retry.",
       "unknown": "Unexpected response from the camera.",
+      "sunapi_on_wave": "This address is a Wisenet Wave server. Choose Wisenet Wave, not Camera or NVR (SUNAPI). SUNAPI is the camera's own web port, usually 80.",
       "no_identifier": "The camera did not return a serial number or MAC address.",
       "no_cameras": "Wisenet Wave did not list any cameras."
     },
@@ -534,7 +541,27 @@
   "issues": {
     "clock_out_of_sync": {
       "title": "Camera clock is out of sync",
-      "description": "{name} reported {device_time}. That is before 2020 or more than five minutes from Home Assistant, so the last-event time uses the time the event arrived. Use Sync time to set the camera clock and turn on NTP."
+      "description": "{name} reported {device_time}. That is before 2020 or more than five minutes from Home Assistant, so the last-event time uses the time the event arrived. A one-off time set drifts again after a reboot unless NTP is a server the camera can reach. Open the repair and submit to set NTP. Nothing changes until you submit.",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Set NTP",
+            "description": "The camera will use this NTP server and the Home Assistant time zone ({time_zone}). The suggested server is the Home Assistant host's gateway when one is known, otherwise au.pool.ntp.org. The camera is not changed until you submit.",
+            "data": {
+              "ntp_server": "NTP server"
+            },
+            "data_description": {
+              "ntp_server": "A server the camera can reach. The suggested value is {ntp_server}."
+            }
+          }
+        },
+        "error": {
+          "clock_rejected": "The camera did not accept the clock. Check that it can reach the NTP server."
+        },
+        "abort": {
+          "no_sunapi": "This camera has no SUNAPI account, so Home Assistant cannot set NTP. On the camera's own web page, set the time mode to NTP, use a server the camera can reach (its gateway, or au.pool.ntp.org), and set the time zone to match Home Assistant."
+        }
+      }
     },
     "no_camera_controls": {
       "title": "Camera controls were not created",

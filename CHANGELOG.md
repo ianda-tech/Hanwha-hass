@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [semantic versions](CONTRIBUTING.md).
 The newest entry is the version in `custom_components/hanwha_vision/manifest.json`.
 
+## [2.3.3] - 2026-12-15
+
+### Fixed
+
+- The Hanwha cameras sidebar is a panel in the Home Assistant page. It loads the camera list over the signed-in websocket. The camera web page is opened with a short-lived admin cookie, because an iframe cannot send the bearer token and was answering 401. Camera passwords are not in that page.
+- The secondary camera, its settings, and the secondary resolution sensor use the profile number in the RTSP URL that camera plays. The sensor shows that profile's configured resolution.
+- A clock repair asks for an NTP server and sets it only after you submit. The suggested server is the Home Assistant host's gateway, or au.pool.ntp.org. The time zone is Home Assistant's. A camera with no SUNAPI account gets instructions instead. Sync time uses the same NTP server. The Wave server address is not used as an NTP server.
+- Reconfigure leaves Password and Camera password optional, and a blank value keeps the stored one. Connection, Camera username and Camera password have labels. The connection starts as the one the entry already uses. Choosing Camera or NVR for a Wave address says so, instead of an unexpected camera response.
+
 ## [2.3.2] - 2026-12-15
 
 ### Fixed

@@ -45,10 +45,15 @@ from .hanwha_sunapi.errors import (
     SunapiAuthError,
     SunapiConnectionError,
     SunapiError,
+    SunapiResponseError,
 )
 from .hanwha_sunapi.models import DeviceInfo
 
 _MAC = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
+_CONNECTION_LABELS = {
+    CONNECTION_SUNAPI: "Camera or NVR (SUNAPI)",
+    CONNECTION_WAVE: "Wisenet Wave server",
+}
 
 _USER_SCHEMA = vol.Schema(
     {
@@ -59,10 +64,7 @@ _USER_SCHEMA = vol.Schema(
         vol.Required(CONF_USE_SSL): bool,
         vol.Required(CONF_VERIFY_SSL): bool,
         vol.Optional(CONF_CONNECTION, default=CONNECTION_SUNAPI): vol.In(
-            {
-                CONNECTION_SUNAPI: "Camera or NVR (SUNAPI)",
-                CONNECTION_WAVE: "Wisenet Wave server",
-            }
+            _CONNECTION_LABELS
         ),
         vol.Optional("camera_username", default=""): str,
         vol.Optional("camera_password", default=""): str,
@@ -292,7 +294,17 @@ class HanwhaConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         entry = self._get_reconfigure_entry()
         if user_input is not None:
-            password = user_input[CONF_PASSWORD] or entry.data[CONF_PASSWORD]
+            password = user_input.get(CONF_PASSWORD) or entry.data.get(CONF_PASSWORD) or ""
+            camera_password = (
+                user_input.get("camera_password")
+                or entry.data.get("camera_password")
+                or ""
+            )
+            connection = (
+                user_input.get(CONF_CONNECTION)
+                or entry.data.get(CONF_CONNECTION)
+                or CONNECTION_SUNAPI
+            )
             candidate = {
                 CONF_HOST: user_input[CONF_HOST].strip(),
                 CONF_PORT: int(user_input[CONF_PORT]),
@@ -300,32 +312,66 @@ class HanwhaConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_PASSWORD: password,
                 CONF_USE_SSL: bool(user_input[CONF_USE_SSL]),
                 CONF_VERIFY_SSL: bool(user_input[CONF_VERIFY_SSL]),
+                CONF_CONNECTION: connection,
             }
-            try:
-                info = await self._async_probe(candidate)
-            except SunapiAccountLocked:
-                errors["base"] = "account_locked"
-            except SunapiAuthError:
-                errors["base"] = "invalid_auth"
-            except SunapiConnectionError:
-                errors["base"] = "cannot_connect"
-            except SunapiError:
-                errors["base"] = "unknown"
-            else:
-                if not info.unique_id:
-                    errors["base"] = "no_identifier"
+            if connection == CONNECTION_WAVE:
+                try:
+                    server_id = await self._async_wave_login(candidate)
+                except PermissionError:
+                    errors["base"] = "invalid_auth"
+                except (ConnectionError, OSError, TimeoutError):
+                    errors["base"] = "cannot_connect"
                 else:
-                    await self.async_set_unique_id(info.unique_id)
+                    await self.async_set_unique_id(f"wave:{server_id}")
                     self._abort_if_unique_id_mismatch(reason="unique_id_mismatch")
-                    mac = _normalise_mac(info.mac_address) or entry.data.get(CONF_MAC)
+                    camera_username = (
+                        user_input["camera_username"]
+                        if "camera_username" in user_input
+                        else entry.data.get("camera_username") or ""
+                    )
                     return self.async_update_reload_and_abort(
                         entry,
-                        data_updates={**candidate, CONF_MAC: mac},
+                        data_updates={
+                            **candidate,
+                            "camera_username": camera_username or "",
+                            "camera_password": camera_password,
+                        },
                     )
+            elif _sunapi_against_wave(candidate, entry):
+                errors["base"] = "sunapi_on_wave"
+            else:
+                try:
+                    info = await self._async_probe(candidate)
+                except SunapiAccountLocked:
+                    errors["base"] = "account_locked"
+                except SunapiAuthError:
+                    errors["base"] = "invalid_auth"
+                except SunapiConnectionError:
+                    errors["base"] = "cannot_connect"
+                except SunapiResponseError:
+                    errors["base"] = (
+                        "sunapi_on_wave"
+                        if entry.data.get(CONF_CONNECTION) == CONNECTION_WAVE
+                        or int(candidate[CONF_PORT]) == DEFAULT_WAVE_PORT
+                        else "unknown"
+                    )
+                except SunapiError:
+                    errors["base"] = "unknown"
+                else:
+                    if not info.unique_id:
+                        errors["base"] = "no_identifier"
+                    else:
+                        await self.async_set_unique_id(info.unique_id)
+                        self._abort_if_unique_id_mismatch(reason="unique_id_mismatch")
+                        mac = _normalise_mac(info.mac_address) or entry.data.get(CONF_MAC)
+                        return self.async_update_reload_and_abort(
+                            entry,
+                            data_updates={**candidate, CONF_MAC: mac},
+                        )
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=self.add_suggested_values_to_schema(
-                _USER_SCHEMA,
+                _reconfigure_schema(),
                 {
                     CONF_HOST: entry.data[CONF_HOST],
                     CONF_PORT: entry.data[CONF_PORT],
@@ -333,6 +379,9 @@ class HanwhaConfigFlow(ConfigFlow, domain=DOMAIN):
                     CONF_PASSWORD: "",
                     CONF_USE_SSL: entry.data.get(CONF_USE_SSL, False),
                     CONF_VERIFY_SSL: entry.data.get(CONF_VERIFY_SSL, True),
+                    CONF_CONNECTION: entry.data.get(CONF_CONNECTION, CONNECTION_SUNAPI),
+                    "camera_username": entry.data.get("camera_username", ""),
+                    "camera_password": "",
                 },
             ),
             errors=errors,
@@ -458,6 +507,37 @@ class HanwhaOptionsFlow(OptionsFlow):
                 },
             ),
         )
+
+
+def _reconfigure_schema() -> vol.Schema:
+    """Reconfigure fields. Passwords are optional so a blank box keeps the stored one."""
+    return vol.Schema(
+        {
+            vol.Required(CONF_HOST): str,
+            vol.Required(CONF_PORT): vol.All(vol.Coerce(int), vol.Range(min=1, max=65535)),
+            vol.Required(CONF_USERNAME): str,
+            vol.Optional(CONF_PASSWORD): str,
+            vol.Required(CONF_USE_SSL): bool,
+            vol.Required(CONF_VERIFY_SSL): bool,
+            vol.Optional(CONF_CONNECTION): vol.In(_CONNECTION_LABELS),
+            vol.Optional("camera_username"): str,
+            vol.Optional("camera_password"): str,
+        }
+    )
+
+
+def _sunapi_against_wave(candidate: dict[str, Any], entry) -> bool:
+    """True when SUNAPI was chosen for an address that is a Wave server."""
+    if candidate.get(CONF_CONNECTION) == CONNECTION_WAVE:
+        return False
+    port = int(candidate[CONF_PORT])
+    if port == DEFAULT_WAVE_PORT:
+        return True
+    return bool(
+        entry.data.get(CONF_CONNECTION) == CONNECTION_WAVE
+        and candidate[CONF_HOST] == str(entry.data.get(CONF_HOST, "")).strip()
+        and port == int(entry.data.get(CONF_PORT) or 0)
+    )
 
 
 def _normalise_mac(value: str | None) -> str | None:

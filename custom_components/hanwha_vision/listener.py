@@ -319,7 +319,11 @@ class HanwhaEventListener:
             self.hass,
             DOMAIN,
             issue_id,
-            is_fixable=False,
+            is_fixable=True,
+            data={
+                "entry_id": self.entry.entry_id,
+                "registry_id": str(getattr(snapshot, "registry_id", None) or name),
+            },
             severity=ir.IssueSeverity.WARNING,
             translation_key="clock_out_of_sync",
             translation_placeholders={"name": name, "device_time": shown},

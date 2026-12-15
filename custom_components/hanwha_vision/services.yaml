@@ -36,6 +36,6 @@ sync_time:
           integration: hanwha_vision
     ntp_server:
       name: NTP server
-      description: Leave blank to use the Wave server on a Wave camera, or pool.ntp.org otherwise.
+      description: Leave blank to use the Home Assistant host's gateway, or au.pool.ntp.org when no gateway is known.
       selector:
         text:
