@@ -133,7 +133,7 @@ class HanwhaCamera(CoordinatorEntity[HanwhaCoordinator], Camera):
             channel_device=channel_device,
         )
         self._attr_model = snapshot.device.model
-        self._attr_translation_key = role
+        self._attr_translation_key = "primary" if role == "main" else "secondary"
         self._attr_unique_id = f"{self._identifier}_ch{channel}_{role}"
 
     async def stream_source(self) -> str | None:

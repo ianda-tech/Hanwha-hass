@@ -405,6 +405,14 @@ class SunapiClient:
                     profile_id,
                     err,
                 )
+            matched = next(
+                (
+                    profile
+                    for profile in profiles or []
+                    if profile.channel == channel and profile.profile_id == profile_id
+                ),
+                None,
+            )
             streams.append(
                 StreamEndpoint(
                     channel=channel,
@@ -418,6 +426,7 @@ class SunapiClient:
                         multi=multi,
                         nvr=device.is_nvr,
                     ),
+                    resolution=matched.resolution if matched else None,
                 )
             )
         alarm_inputs, alarm_outputs = alarm_raw or ([], [])

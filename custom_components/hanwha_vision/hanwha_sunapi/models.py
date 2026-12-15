@@ -96,6 +96,7 @@ class StreamEndpoint:
     username: str | None = None
     password: str | None = None
     token: str | None = None
+    resolution: str | None = None
 
 
 @dataclass(frozen=True)
@@ -174,17 +175,17 @@ def select_main_and_sub(
 ) -> list[tuple[int, str, int]]:
     """Choose ``(channel, role, profile_id)`` for main and sub streams.
 
-    Main is the highest-resolution H.264 or H.265 profile. Sub prefers the
-    network profile, then the live profile, when that profile is a different
-    H.264 stream. MJPEG is skipped when a real video profile exists, because
-    Home Assistant cannot play it as the camera stream.
+    Main is the largest picture. Sub is the smallest H.264 picture on that
+    channel. Profile numbers are not used as a guess, and the live or
+    network policy is not treated as the low stream. MJPEG is skipped when
+    a real video profile exists.
     """
+    del policies
     by_channel: dict[int, list[VideoProfile]] = {}
     for profile in profiles:
         by_channel.setdefault(profile.channel, []).append(profile)
-    policy_by_channel = {item.channel: item for item in policies}
     if not by_channel:
-        return [(0, "main", 1), (0, "sub", 2)]
+        return []
 
     chosen: list[tuple[int, str, int]] = []
     for channel, items in sorted(by_channel.items()):
@@ -194,35 +195,24 @@ def select_main_and_sub(
             key=lambda profile: (
                 profile.pixels,
                 _as_int(profile.bitrate),
-                profile.profile_id,
+                -profile.profile_id,
             ),
             reverse=True,
         )
         main = ranked[0]
-        h264 = [profile for profile in ranked if _codec(profile) == "h264"]
-        sub: VideoProfile | None = None
-        policy = policy_by_channel.get(channel)
-        for profile_id in (
-            policy.network_profile if policy else None,
-            policy.live_profile if policy else None,
-        ):
-            if profile_id is None or profile_id == main.profile_id:
-                continue
-            sub = next(
-                (
-                    profile
-                    for profile in h264 or playable
-                    if profile.profile_id == profile_id
-                ),
-                None,
-            )
-            if sub is not None:
-                break
-        if sub is None:
-            for candidate in reversed(h264 or ranked):
-                if candidate.profile_id != main.profile_id:
-                    sub = candidate
-                    break
+        h264 = [profile for profile in playable if _codec(profile) == "h264"]
+        pool = h264 or [profile for profile in playable if profile.profile_id != main.profile_id]
+        sub = min(
+            pool,
+            key=lambda profile: (
+                profile.pixels if profile.pixels else 10**12,
+                _as_int(profile.bitrate),
+                profile.profile_id,
+            ),
+            default=None,
+        )
+        if sub is not None and sub.profile_id == main.profile_id:
+            sub = None
         chosen.append((channel, "main", main.profile_id))
         if sub is not None:
             chosen.append((channel, "sub", sub.profile_id))

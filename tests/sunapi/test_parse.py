@@ -54,7 +54,7 @@ def test_deviceinfo_json_and_text_match() -> None:
 
 
 def test_profiles_select_main_and_sub() -> None:
-    """Main is the highest resolution and sub follows the live policy."""
+    """Main is the largest picture. Sub is the smallest H.264, not the live profile."""
     profiles = profiles_from_flat(flatten(_json("videoprofile.json")))
     policies = policies_from_flat(flatten(_json("videoprofilepolicy.json")))
     assert [(profile.profile_id, profile.resolution) for profile in profiles] == [
@@ -73,6 +73,13 @@ def test_profiles_select_main_and_sub() -> None:
         ProfilePolicy(channel=0, live_profile=4, network_profile=4),
     ]
     assert select_main_and_sub([*profiles, mjpeg], mjpeg_policy) == [
+        (0, "main", 2),
+        (0, "sub", 3),
+    ]
+    high_policy = [
+        ProfilePolicy(channel=0, live_profile=2, network_profile=2),
+    ]
+    assert select_main_and_sub(profiles, high_policy) == [
         (0, "main", 2),
         (0, "sub", 3),
     ]

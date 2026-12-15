@@ -1,0 +1,181 @@
+"""Which camera profile Wave uses for primary and secondary.
+
+Encoder index 0 is Wave's primary stream and index 1 is the secondary.
+Profile numbers are not assumed. If the secondary picture is larger than
+the primary, the two are swapped so main stays the high-resolution stream.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from typing import Any
+
+_PROFILE = re.compile(r"profile(?:=)?(\d+)", re.IGNORECASE)
+_RESOLUTION = re.compile(r"(\d+)\s*[xX*]\s*(\d+)")
+
+
+@dataclass(frozen=True)
+class MappedStream:
+    """One stream Wave listed for a camera."""
+
+    role: str
+    resolution: str | None
+    url: str | None
+    profile_id: int | None
+    pixels: int
+
+
+def streams_from_wave(payload: Any) -> list[MappedStream]:
+    """Read primary and secondary streams from a device or ec2 document."""
+    found: dict[str, MappedStream] = {}
+    for node in _documents(payload):
+        for item in _stream_rows(node):
+            mapped = _row(item)
+            if mapped is None or mapped.role in found:
+                continue
+            found[mapped.role] = mapped
+        for role, url in _named_urls(node).items():
+            if role in found and found[role].url:
+                continue
+            profile_id = profile_from_url(url)
+            current = found.get(role)
+            found[role] = MappedStream(
+                role=role,
+                resolution=current.resolution if current else None,
+                url=url,
+                profile_id=profile_id if profile_id is not None else (
+                    current.profile_id if current else None
+                ),
+                pixels=current.pixels if current else 0,
+            )
+    ordered = [found[role] for role in ("main", "sub") if role in found]
+    return _higher_on_main(ordered)
+
+
+def profile_from_url(url: str | None) -> int | None:
+    """Profile number in a Hanwha RTSP path, when the URL contains one."""
+    if not url:
+        return None
+    match = _PROFILE.search(url)
+    if not match:
+        return None
+    return int(match.group(1))
+
+
+def resolution_pixels(value: str | None) -> int:
+    """Pixel count of ``3840x2160``. Unknown text is 0."""
+    if not value:
+        return 0
+    match = _RESOLUTION.search(value)
+    if not match:
+        return 0
+    return int(match.group(1)) * int(match.group(2))
+
+
+def _higher_on_main(streams: list[MappedStream]) -> list[MappedStream]:
+    """Keep the larger picture on main when both resolutions are known."""
+    if len(streams) < 2:
+        return streams
+    main = next((item for item in streams if item.role == "main"), streams[0])
+    sub = next((item for item in streams if item.role == "sub"), streams[-1])
+    if main.pixels and sub.pixels and sub.pixels > main.pixels:
+        return [
+            MappedStream("main", sub.resolution, sub.url, sub.profile_id, sub.pixels),
+            MappedStream("sub", main.resolution, main.url, main.profile_id, main.pixels),
+        ]
+    return [main, sub]
+
+
+def _documents(payload: Any) -> list[dict[str, Any]]:
+    if isinstance(payload, list):
+        return [item for item in payload if isinstance(item, dict)]
+    if not isinstance(payload, dict):
+        return []
+    docs = [payload]
+    for key in ("reply", "parameters", "resourceParams"):
+        child = payload.get(key)
+        if isinstance(child, str):
+            child = _json_object(child)
+        if isinstance(child, dict):
+            docs.append(child)
+        elif isinstance(child, list):
+            docs.extend(item for item in child if isinstance(item, dict))
+    return docs
+
+
+def _stream_rows(node: dict[str, Any]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for key in ("mediaStreams", "streams", "videoStreams"):
+        value = node.get(key)
+        if isinstance(value, str):
+            value = _json_object(value)
+        if isinstance(value, list):
+            rows.extend(item for item in value if isinstance(item, dict))
+        elif isinstance(value, dict):
+            for index, item in value.items():
+                if isinstance(item, dict):
+                    rows.append({**item, "encoderIndex": item.get("encoderIndex", index)})
+                elif isinstance(item, str):
+                    rows.append({"encoderIndex": index, "url": item})
+    return rows
+
+
+def _named_urls(node: dict[str, Any]) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for key, role in (
+        ("primaryStream", "main"),
+        ("secondaryStream", "sub"),
+        ("primary", "main"),
+        ("secondary", "sub"),
+    ):
+        value = node.get(key)
+        if isinstance(value, str) and value.startswith("rtsp:"):
+            found[role] = value
+        elif isinstance(value, dict):
+            url = value.get("url") or value.get("streamUrl")
+            if isinstance(url, str):
+                found[role] = url
+    raw = node.get("streamUrls")
+    if isinstance(raw, str):
+        raw = _json_object(raw)
+    if isinstance(raw, dict):
+        for index, url in raw.items():
+            if not isinstance(url, str):
+                continue
+            role = "main" if str(index) in {"0", "1", "primary"} else "sub"
+            if str(index) in {"0", "primary"}:
+                role = "main"
+            elif str(index) in {"1", "2", "secondary"}:
+                role = "sub"
+            found.setdefault(role, url)
+    return found
+
+
+def _row(item: dict[str, Any]) -> MappedStream | None:
+    index = item.get("encoderIndex", item.get("index", item.get("streamIndex")))
+    name = str(item.get("role") or item.get("name") or item.get("stream") or "").lower()
+    if name in {"primary", "main", "high"} or str(index) in {"0", "primary"}:
+        role = "main"
+    elif name in {"secondary", "sub", "low"} or str(index) in {"1", "secondary"}:
+        role = "sub"
+    else:
+        return None
+    resolution = item.get("resolution") or item.get("actualResolution")
+    if not isinstance(resolution, str):
+        resolution = None
+    url = item.get("url") or item.get("streamUrl") or item.get("rtspUrl")
+    if not isinstance(url, str):
+        url = None
+    profile_id = profile_from_url(url)
+    if profile_id is None and str(item.get("profile") or item.get("profileId") or "").isdigit():
+        profile_id = int(item.get("profile") or item.get("profileId"))
+    return MappedStream(role, resolution, url, profile_id, resolution_pixels(resolution))
+
+
+def _json_object(value: str) -> Any:
+    try:
+        return json.loads(value)
+    except json.JSONDecodeError:
+        return None

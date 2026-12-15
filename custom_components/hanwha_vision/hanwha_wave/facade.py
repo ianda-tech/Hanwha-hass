@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from typing import Any
@@ -20,6 +19,7 @@ from ..hanwha_sunapi.models import AnalyticsRule, DeviceInfo, DeviceSnapshot, St
 from .client import WaveDevice, WaveServer
 from .events import events_from_wave_records, rules_from_analytics
 from .settings import advanced_to_capabilities
+from .streams import MappedStream, streams_from_wave
 from ..wave_names import camera_name, usable_model, wave_registry_id
 
 _LOGGER = logging.getLogger(__name__)
@@ -58,6 +58,7 @@ class WaveCameraClient:
         await self._refresh_device()
         extra_rules = await self._wave_rules()
         shared_host = await self._shares_host()
+        mapped = await self._wave_stream_map()
         if self.sunapi is not None:
             snapshot = await self.sunapi.collect_snapshot()
             self.collection_warnings = list(getattr(self.sunapi, "collection_warnings", []))
@@ -70,6 +71,7 @@ class WaveCameraClient:
                     snapshot,
                     self.sunapi,
                     shared_host=shared_host,
+                    mapped=mapped,
                 ),
                 extra_rules=extra_rules,
             )
@@ -98,14 +100,24 @@ class WaveCameraClient:
                     device_type="Camera",
                     serial_number=None,
                 ),
-                streams=_wave_streams(self.wave, self.device),
+                streams=_wave_streams(self.wave, self.device, mapped=mapped),
                 views=views,
                 capabilities=capabilities,
                 capability_source=source,
             ),
             extra_rules=extra_rules,
-            streams=_wave_streams(self.wave, self.device),
+            streams=_wave_streams(self.wave, self.device, mapped=mapped),
         )
+
+    async def _wave_stream_map(self) -> list[MappedStream]:
+        reader = getattr(self.wave, "media_document", None)
+        if reader is None:
+            return []
+        try:
+            document = await reader(self.device.device_id)
+        except (ConnectionError, TimeoutError, OSError):
+            return []
+        return streams_from_wave(document)
 
     async def _shares_host(self) -> bool:
         """True when another Wave camera uses this camera's address."""
@@ -271,85 +283,56 @@ def _wave_streams(
     sunapi: SunapiClient | None = None,
     *,
     shared_host: bool = False,
+    mapped: list[MappedStream] | None = None,
 ) -> list[StreamEndpoint]:
-    """Main stays the Wave primary stream. Sub uses the camera profile when we know it.
+    """Primary and secondary from Wave's stream list, else by picture size.
 
-    The entity stays on channel 0, so the entity id does not change. The URL
-    can still name sensor 1 or 2. A Wave-only camera keeps ``?stream=1`` and
-    the session token, which is sent as a header rather than in the URL.
+    Roles stay ``main`` and ``sub`` so existing entity ids do not change.
+    The visible names are Primary and Secondary.
     """
+    del shared_host
+    by_role = {item.role: item for item in mapped or []}
+    ranked = {
+        stream.role: stream.resolution
+        for stream in (snapshot.streams if snapshot else [])
+        if stream.channel == 0 and stream.resolution
+    }
     token = getattr(wave, "token", None)
-    main = StreamEndpoint(
-        channel=0,
-        role="main",
-        profile_id=1,
-        uri=wave.rtsp(device, secondary=False),
-    )
-    camera_sub = _camera_sub_stream(snapshot, device, sunapi, shared_host=shared_host)
-    if camera_sub is not None:
-        return [main, camera_sub]
-    return [
-        main,
-        StreamEndpoint(
-            channel=0,
-            role="sub",
-            profile_id=2,
-            uri=wave.rtsp(device, secondary=True),
-            token=token,
-        ),
-    ]
+    username = getattr(sunapi, "username", None) if sunapi else None
+    password = getattr(sunapi, "password", None) if sunapi else None
+    endpoints: list[StreamEndpoint] = []
+    for role in ("main", "sub"):
+        item = by_role.get(role)
+        camera_url = bool(item and item.url and not _hosted_by_wave(item.url, wave))
+        if camera_url and item is not None:
+            endpoints.append(
+                StreamEndpoint(
+                    channel=0,
+                    role=role,
+                    profile_id=item.profile_id or (1 if role == "main" else 2),
+                    uri=item.url or "",
+                    username=username,
+                    password=password if username else None,
+                    resolution=item.resolution,
+                )
+            )
+            continue
+        endpoints.append(
+            StreamEndpoint(
+                channel=0,
+                role=role,
+                profile_id=(item.profile_id if item and item.profile_id else 0),
+                uri=wave.rtsp(device, secondary=role == "sub"),
+                token=token,
+                resolution=(item.resolution if item and item.resolution else ranked.get(role)),
+            )
+        )
+    return endpoints
 
 
-def _camera_sub_stream(
-    snapshot: DeviceSnapshot | None,
-    device: WaveDevice,
-    sunapi: SunapiClient | None,
-    *,
-    shared_host: bool,
-) -> StreamEndpoint | None:
-    """The camera's own low-resolution profile, with that camera's account."""
-    if snapshot is None or sunapi is None:
-        return None
-    username = getattr(sunapi, "username", None)
-    password = getattr(sunapi, "password", None)
-    if not username or not password:
-        return None
-    channel = _channel_hint(device, snapshot)
-    if channel is None:
-        sub_channels = {
-            stream.channel for stream in snapshot.streams if stream.role == "sub"
-        }
-        if len(sub_channels) == 1:
-            channel = next(iter(sub_channels))
-        elif not shared_host and 0 in sub_channels:
-            channel = 0
-        else:
-            return None
-    found = snapshot.stream_for(channel, "sub")
-    if found is None:
-        return None
-    return StreamEndpoint(
-        channel=0,
-        role="sub",
-        profile_id=found.profile_id,
-        uri=found.uri,
-        username=username,
-        password=password,
-    )
-
-
-def _channel_hint(device: WaveDevice, snapshot: DeviceSnapshot) -> int | None:
-    """Sensor number from the URL Wave stored, or from a numeric logical id."""
-    channels = {stream.channel for stream in snapshot.streams}
-    channels.update(profile.channel for profile in snapshot.profiles)
-    path = urlparse(device.url or "").path
-    match = re.search(r"/(\d+)(?:/|$)", path)
-    if match and int(match.group(1)) in channels:
-        return int(match.group(1))
-    logical = device.logical_id or ""
-    if logical.isdigit() and int(logical) in channels:
-        return int(logical)
-    return None
+def _hosted_by_wave(url: str, wave: WaveServer) -> bool:
+    host = urlparse(url).hostname
+    return bool(host and host == wave.host)
 
 
 def _on_channel_zero(profile: VideoProfile) -> VideoProfile:

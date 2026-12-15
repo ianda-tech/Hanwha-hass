@@ -81,13 +81,13 @@
       "init": {
         "description": "Streams and diagnostic sensors. Event monitoring stays on.",
         "data": {
-          "enable_sub_stream": "Sub stream",
+          "enable_sub_stream": "Secondary stream",
           "enable_diagnostic_sensors": "Diagnostic device sensors",
           "allow_configuration_changes": "Allow configuration changes",
           "ai_auto_off_seconds": "Detection auto-off"
         },
         "data_description": {
-          "enable_sub_stream": "Expose the lower-resolution live profile as a second camera.",
+          "enable_sub_stream": "Show the secondary stream as a second camera. The entity id stays the same.",
           "enable_diagnostic_sensors": "Expose model, firmware, CGI version and Open SDK version.",
           "allow_configuration_changes": "Show day/night, image, and stream profile controls. New installs leave this off. Changes are sent one at a time and read back.",
           "ai_auto_off_seconds": "Seconds a person, face, plate or vehicle detection stays on after the last report. Those events often never send a clear. 0 keeps the last report. Motion, lines and intrusion still follow the camera."
@@ -207,11 +207,11 @@
       }
     },
     "camera": {
-      "main": {
-        "name": "Main stream"
+      "primary": {
+        "name": "Primary"
       },
-      "sub": {
-        "name": "Sub stream"
+      "secondary": {
+        "name": "Secondary"
       }
     },
     "sensor": {
@@ -229,6 +229,9 @@
       },
       "clock_drift": {
         "name": "Clock drift"
+      },
+      "stream_resolution": {
+        "name": "{role} resolution"
       },
       "wiseai": {
         "name": "WiseAI",

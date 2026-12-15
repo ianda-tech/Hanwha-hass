@@ -56,9 +56,9 @@ class PreparedControl:
     @property
     def role_label(self) -> str:
         if self.role == "sub":
-            return "Sub"
+            return "Secondary"
         if self.role == "main":
-            return "Main"
+            return "Primary"
         return ""
 
 

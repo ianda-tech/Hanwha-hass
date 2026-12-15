@@ -258,6 +258,20 @@ class WaveServer:
                 return devices
         return []
 
+    async def media_document(self, device_id: str) -> Any:
+        """Device record that lists primary and secondary streams, when present."""
+        for path in (
+            f"/rest/v3/devices/{device_id}",
+            f"/rest/v2/devices/{device_id}",
+            f"/rest/v1/devices/{device_id}",
+            f"/ec2/getCameraUserAttributes?id={device_id}",
+            f"/ec2/getCamerasEx?id={device_id}",
+        ):
+            payload = await self._get_json(path)
+            if payload:
+                return payload
+        return None
+
     async def footage(self, device_id: str, start_ms: int, end_ms: int) -> Any:
         """Recorded periods for one camera. Empty when the server has none."""
         query = f"?startTimeMs={int(start_ms)}&endTimeMs={int(end_ms)}"

@@ -64,6 +64,12 @@ async def async_setup_entry(
                     ),
                 ]
             )
+            snapshot = binding.coordinator.data
+            for channel in snapshot.channels:
+                for role in ("main", "sub"):
+                    entities.append(
+                        HanwhaResolutionSensor(entry, channel, role, binding)
+                    )
     async_add_entities(entities)
 
 
@@ -167,6 +173,34 @@ class HanwhaWiseAiStatusSensor(_HanwhaSensor):
     def native_value(self) -> str:
         data = self.coordinator.data
         return wiseai_install_state(data.device.model, data.wiseai)
+
+
+class HanwhaResolutionSensor(_HanwhaSensor):
+    """Resolution of the primary or secondary stream. The entity id keeps main or sub."""
+
+    def __init__(self, entry: HanwhaConfigEntry, channel: int, role: str, binding=None) -> None:
+        super().__init__(entry, f"ch{channel}_{role}_resolution", binding)
+        self._channel = channel
+        self._role = role
+        self._attr_translation_key = "stream_resolution"
+        self._attr_translation_placeholders = {
+            "role": "Primary" if role == "main" else "Secondary",
+        }
+
+    @property
+    def native_value(self) -> str | None:
+        data = self.coordinator.data
+        if data is None:
+            return None
+        stream = data.stream_for(self._channel, self._role)
+        if stream is None:
+            return None
+        if stream.resolution:
+            return stream.resolution
+        for profile in data.profiles:
+            if profile.channel == self._channel and profile.profile_id == stream.profile_id:
+                return profile.resolution
+        return None
 
 
 class HanwhaLastEventSensor(_HanwhaSensor):
