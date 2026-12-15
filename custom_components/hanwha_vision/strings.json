@@ -541,12 +541,11 @@
   "issues": {
     "clock_out_of_sync": {
       "title": "Camera clock is out of sync",
-      "description": "{name} reported {device_time}. That is before 2020 or more than five minutes from Home Assistant, so the last-event time uses the time the event arrived. A one-off time set drifts again after a reboot unless NTP is a server the camera can reach. Open the repair and submit to set NTP. Nothing changes until you submit.",
       "fix_flow": {
         "step": {
           "init": {
             "title": "Set NTP",
-            "description": "The camera will use this NTP server and the Home Assistant time zone ({time_zone}). The suggested server is the Home Assistant host's gateway when one is known, otherwise au.pool.ntp.org. The camera is not changed until you submit.",
+            "description": "{name} reported {device_time}. That is before 2020 or more than five minutes from Home Assistant, so the last-event time uses the time the event arrived. A one-off time set drifts again after a reboot unless NTP is a server the camera can reach. The camera will use this NTP server and the Home Assistant time zone ({time_zone}). The suggested server is the Home Assistant host's gateway when one is known, otherwise au.pool.ntp.org. The camera is not changed until you submit.",
             "data": {
               "ntp_server": "NTP server"
             },

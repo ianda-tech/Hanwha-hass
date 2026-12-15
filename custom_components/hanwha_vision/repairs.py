@@ -9,8 +9,11 @@ from homeassistant.components.repairs import RepairsFlow
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
+from homeassistant.helpers import issue_registry as ir
+
 from .button import sunapi_of, sync_camera_clock
 from .clock import default_ntp_server
+from .const import DOMAIN
 
 
 class ClockNtpRepairFlow(RepairsFlow):
@@ -37,7 +40,7 @@ class ClockNtpRepairFlow(RepairsFlow):
                     step_id="init",
                     data_schema=_schema(user_input.get("ntp_server") or suggested),
                     errors={"base": "clock_rejected"},
-                    description_placeholders=_placeholders(self.hass, suggested),
+                    description_placeholders=self._placeholders(suggested),
                 )
             binding.listener.clock_out_of_sync = False
             binding.listener.clock_drift = None
@@ -46,19 +49,24 @@ class ClockNtpRepairFlow(RepairsFlow):
         return self.async_show_form(
             step_id="init",
             data_schema=_schema(suggested),
-            description_placeholders=_placeholders(self.hass, suggested),
+            description_placeholders=self._placeholders(suggested),
         )
+
+    def _placeholders(self, server: str) -> dict[str, str]:
+        placeholders = {
+            "name": "This camera",
+            "device_time": "an unset time",
+            "ntp_server": server,
+            "time_zone": self.hass.config.time_zone or "UTC",
+        }
+        issue = ir.async_get(self.hass).async_get_issue(DOMAIN, getattr(self, "issue_id", ""))
+        if issue is not None and issue.translation_placeholders:
+            placeholders.update(issue.translation_placeholders)
+        return placeholders
 
 
 def _schema(server: str) -> vol.Schema:
     return vol.Schema({vol.Required("ntp_server", default=server): str})
-
-
-def _placeholders(hass: HomeAssistant, server: str) -> dict[str, str]:
-    return {
-        "ntp_server": server,
-        "time_zone": hass.config.time_zone or "UTC",
-    }
 
 
 def _binding(hass: HomeAssistant, data: dict):
