@@ -1,88 +1,169 @@
-# Hanwha Vision for Home Assistant
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="custom_components/hanwha_vision/brand/dark_logo.png">
+    <img alt="Hanwha Vision" src="custom_components/hanwha_vision/brand/logo.png" width="520">
+  </picture>
+</p>
 
-A [HACS](https://hacs.xyz/) custom integration for Hanwha Vision (Wisenet) cameras and NVRs. It speaks [SUNAPI](https://step.hanwhavision.com/) (`/stw-cgi`) over HTTP with Digest authentication. The domain is `hanwha_vision`.
+<h1 align="center">Hanwha Vision for Home Assistant</h1>
 
-A direct camera speaks SUNAPI. A Wisenet Wave server can be added instead, and each camera it lists becomes a device. Image and stream changes stay behind **Allow configuration changes**. A wrong password is sent through the Digest handshake once. **HTTP 490 (account blocked) stops every further sign-in attempt** and asks Home Assistant to reauthenticate. The integration will not keep trying.
+<p align="center">
+  A custom integration for Hanwha Vision (Wisenet) cameras, NVRs, and Wisenet Wave servers.
+</p>
 
-The SUNAPI client lives in this repository at `custom_components/hanwha_vision/hanwha_sunapi` so a HACS install does not need a separate package. It is not a copy of any other SUNAPI project.
+<p align="center">
+  <a href="https://github.com/hacs/integration"><img alt="HACS custom integration" src="https://img.shields.io/badge/HACS-Custom-41BDF5.svg"></a>
+  <a href="CHANGELOG.md"><img alt="Version 2.0.0" src="https://img.shields.io/badge/version-2.0.0-blue"></a>
+  <a href="https://www.home-assistant.io/"><img alt="Minimum Home Assistant 2025.1.0" src="https://img.shields.io/badge/Home%20Assistant-2025.1.0-41BDF5"></a>
+  <a href="https://github.com/ianda-tech/Hanwha-hass/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/ianda-tech/Hanwha-hass/actions/workflows/ci.yml/badge.svg"></a>
+</p>
 
-Official SUNAPI behaviour is described in Hanwha's STEP documents (SUNAPI v2.6.8). Those PDFs are not included here.
+The domain is `hanwha_vision`. A camera or NVR is reached with [SUNAPI](https://step.hanwhavision.com/) (`/stw-cgi`) and HTTP Digest. A Wisenet Wave server is reached with its REST API, and each camera it lists becomes a Home Assistant device.
 
-## What you get
+A wrong password is sent through the Digest handshake once. **HTTP 490 (account blocked) stops every further sign-in attempt** and asks Home Assistant to reauthenticate. The integration will not keep trying.
 
-- Config flow: host, port, username, password, HTTPS, and certificate verification.
-- Reauthentication when the camera rejects or blocks the account, and a reconfigure flow for the address.
-- Options for the sub stream and the diagnostic device sensors.
-- Device registry entry from `system.cgi?msubmenu=deviceinfo` (model, firmware, serial, MAC).
-- Main and sub camera entities. Stream URLs come from `media.cgi?msubmenu=streamuri` (`rtsp://<ip>:554/profileN/media.smp`). Credentials are added only when Home Assistant opens the stream.
-- A snapshot from `video.cgi?msubmenu=snapshot`.
-- Binary sensors from the long-poll event stream `eventstatus.cgi?msubmenu=eventstatus&action=monitordiff&SchemaBased=True`: motion, tamper, audio, person, vehicle, face, licence plate, line crossing, tailgating, loitering, intrusion, enter, exit, and appear. Person, line crossing, loitering, and tailgating are enabled by default. Audio classification, defocus, fog, and vehicle sub-types are created disabled; enable them from the entity registry if the camera sends them. When an event names a WiseAI or IVA rule, the binary sensor attribute `rule_name` (and `rule_id`) carries it.
-- Alarm input and output *state* when `io.cgi` lists them. Nothing is switched.
-- A WiseAI "running" sensor when `opensdk.cgi` reports the app.
-- An analytics event entity for occurrences, plus a Home Assistant event `hanwha_vision_event` for every stream update, including event names this integration does not recognise.
-- DHCP discovery for the Hanwha OUIs `e4:30:22` and `00:09:18`.
-- A diagnostics download with the password, username, serial, and MAC removed.
+| | |
+| --- | --- |
+| Version | [2.0.0](CHANGELOG.md) |
+| Versions | [How versions and tags work](CONTRIBUTING.md) |
+| Home Assistant | 2025.1.0 or newer |
+| Install | [HACS](#install-with-hacs) or [manual](#manual-install) |
+| Licence | [MIT](LICENSE) |
 
-While the event stream is down, event binary sensors go `unavailable` rather than staying on a stale "clear".
+## Features
 
-### Event names
+| | Direct camera or NVR | Camera reached through Wave | Camera listed by Wave but not reachable |
+| --- | --- | --- | --- |
+| Live view | RTSP from the camera | RTSP from the Wave server | RTSP from the Wave server |
+| Snapshot | `video.cgi` | SUNAPI snapshot when the camera answers | Wave thumbnail |
+| Motion, tamper, WiseAI events | SUNAPI `monitordiff` | SUNAPI `monitordiff` | Wave event log |
+| Image and stream settings | When **Allow configuration changes** is on | Same, with the camera's SUNAPI account | Wave advanced parameters only |
+| Alarm input and output state | Yes. Nothing is switched | Yes, when SUNAPI answers | No |
 
-On the XNO-A9084R the WiseAI name is `OpenSDK.<App>.<AppEvent>` (seen as `OpenSDK.WiseAI.LineCrossing` and the same `AppEvent` in the source). The app id is ignored. A 9 November 2026 walk is in `tests/fixtures/xno_a9084r_walk.json`.
+## What it looks like
 
-| Sensor | Confirmed on this camera | Also accepted |
-| --- | --- | --- |
-| Person | `ObjectType=Person` on `OpenSDK.WiseAI.ObjectCounting` (rule `South`). A count of zero stays off. `ClassTypes` or `ObjectType` of `Person` with state on, or a count above zero, turns the person sensor on. This walk's `ObjectDetection` was `ClassTypes` `Vehicle Vehicle.Car`, so person did not trip | `Human`, `People`, `Pedestrian` |
-| Line crossing | `OpenSDK.WiseAI.LineCrossing`, rule `FrontYard`, `RuleIndex` 4, `Action` `Right` while active | `VideoAnalytics.Passing` |
-| Intrusion | `OpenSDK.WiseAI.IvaArea` with `Action=Intrusion`, rule `name1`. An empty `Action` is the clear | `Enter`, `Exit`, and `Appear` follow `Action` |
-| Loitering | not seen in this walk | `IvaArea` or `Loitering` whose `Action` is `Loitering`; `VideoAnalytics.Loitering` |
-| Tailgating | `OpenSDK.WiseAI.TailgatingDetection`, rule `name1` | any name containing `tailgat` |
-| Motion | plain `MotionDetection`, and `OpenSDK.WiseAI.MotionDetectionArea` rule `Motion` | |
-| Social distancing | `OpenSDK.WiseAI.SocialDistancingViolation`. It is not tailgating. The sensor is disabled until enabled | |
-| Mask | `OpenSDK.WiseAI.MaskDetection`. The sensor is disabled until enabled | |
+These pictures are illustrations of the setup form, the device page, a camera card, and a Wave server. They are not screenshots from a running Home Assistant, and they are not photographs from a camera.
 
-The first time a rule is seen, an extra binary sensor is added, named like `Line crossing FrontYard`, using `RuleName` and `RuleIndex`. The aggregate sensor stays as well. WiseAI rule ids are stored as `AppEvent:RuleIndex` (for example `LineCrossing:4`) so a WiseAI motion area does not share state with native `MotionDetection` ROI 1. Names that still do not match are published on `hanwha_vision_event`.
+<p align="center">
+  <img alt="Illustration of the Hanwha Vision config flow set to a Wisenet Wave server" src="docs/images/config-flow.jpg" width="720">
+</p>
 
-## Wisenet Wave
+<p align="center">
+  <img alt="Illustration of entities for a front gate camera, including Any person and day/night mode" src="docs/images/entities.jpg" width="720">
+</p>
 
-Choose **Wisenet Wave server** in the setup form. The host is the Wave server, usually HTTPS port **7001**. The integration signs in, lists every camera, and creates a Home Assistant device for each one.
+<p align="center">
+  <img alt="Illustration of a Front gate camera card" src="docs/images/camera-view.jpg" width="720">
+</p>
 
-Video is the server's RTSP stream (`rtsp://<wave>:7001/<camera id>`), so playback goes through Wave. When a camera URL is reachable and a SUNAPI account is available (the credentials Wave stored, or the optional camera username and password), that camera gets the same event sensors and the same two-way image and stream controls as a camera added directly. If the camera is not reachable from Home Assistant, motion and analytics come from the Wave event log instead, and two-way settings are limited to the advanced parameters Wave itself returns.
-
-## Other integrations
-
-The integration can sit next to UniFi Protect and Home Assistant's ONVIF integration. It does not replace either of them.
+<p align="center">
+  <img alt="Illustration of a Wisenet Wave server sending Front gate, Driveway, and Lobby into Home Assistant" src="docs/images/wave.jpg" width="720">
+</p>
 
 ## Install with HACS
 
-1. In HACS, open **Integrations** → **⋮** → **Custom repositories**.
+1. In HACS, open **Integrations**, then the menu, then **Custom repositories**.
 2. Add `https://github.com/ianda-tech/Hanwha-hass` as category **Integration**.
 3. Install **Hanwha Vision** and restart Home Assistant.
 4. Go to **Settings → Devices & services → Add integration → Hanwha Vision**.
 
-Minimum Home Assistant version: **2025.1**.
+HACS uses GitHub releases when they exist. The [Release workflow](.github/workflows/release.yml) publishes one after a version change is merged to `main`. Until the first release exists, install from `main`.
 
 ### Manual install
 
-Copy `custom_components/hanwha_vision` into your Home Assistant `config/custom_components` directory and restart.
+Copy `custom_components/hanwha_vision` into `config/custom_components` and restart Home Assistant.
 
-## Setup
+## Configuration
 
-Use a **User**-level SUNAPI account if you can create one. Device info, stream URIs, and the event stream are available to that level. Admin-only calls (the event schema, some capability pages) are optional and skipped when the camera refuses them.
+Add the integration and choose the connection.
 
-Five bad logins block the account on the camera (HTTP 490). If that happens:
+**Camera or NVR (SUNAPI).** Host, port (`80` for HTTP, `443` for HTTPS), username, and password. Use a **User**-level account when you can create one. Device info, stream URIs, and the event stream are available to that level. Admin-only calls are skipped when the camera refuses them.
+
+**Wisenet Wave server.** See [Wisenet Wave](#wisenet-wave).
+
+HTTPS is recommended. Turn off certificate verification only for a device whose self-signed certificate you accept.
+
+Five bad logins can block the account on the camera (HTTP 490). If that happens:
 
 1. Wait until the camera clears the block. Do not keep submitting the form.
 2. Open the reauthentication repair and submit the correct password **once**.
 
-HTTPS is recommended. Turn off certificate verification only for a camera whose self-signed certificate you accept.
+The options flow can hide the sub stream and the model, firmware, CGI, and Open SDK sensors. It also holds **Allow configuration changes** (off for a new install) and **Detection auto-off** (10 seconds). The event stream itself always runs.
 
-The options flow can hide the sub stream and the model / firmware / CGI / Open SDK sensors. The event stream itself always runs.
+DHCP discovery matches the Hanwha OUIs `e4:30:22` and `00:09:18`. Zeroconf is also watched for Hanwha and Wisenet announcements. A discovered camera is shown as `Hanwha Vision PNM-9085RQZ (192.168.1.50)`. A discovered Wave server is shown as `Wave server (192.168.1.10)`. The model is read before sign-in when the camera allows it.
+
+## Wisenet Wave
+
+Choose **Wisenet Wave server**. The host is the Wave server, usually HTTPS port **7001**. The integration signs in, lists every camera, and creates a Home Assistant device for each one.
+
+The config entry and the server device use the name Wave has for the system, for example `DARSO-KSDE-WAVE`, instead of a generic label. Each camera uses the name stored on the server (`1. Front Gate`, `7. Pool Side`, and so on), including cameras whose own hostname is just `Camera`. A rename in Wave is picked up on the next refresh. A name you set in Home Assistant stays.
+
+Two Wave resources can share one IP. `6. Alfresco MASKED` and `6. Alfressco` are that case: one physical device, two resources. Both become cameras. Their ids are the Wave resource ids, not the IP or the MAC, so they are not folded together. Placeholder models such as `IPCAM` or `media.smp` are not shown when Wave or the camera has a real model.
+
+A camera you already added directly is removed when the server lists that one resource, and the entity ids move to the server entry so history stays. If several Wave resources share that camera's address, the direct entry is disabled instead. Its history is not assigned to one of the resources. Cameras the server does not list are unchanged. DHCP discovery does not offer a camera the server already manages.
+
+Video is the server's RTSP stream (`rtsp://<wave>:7001/<camera id>`), so playback goes through Wave. When a camera URL is reachable and a SUNAPI account is available (the credentials Wave stored, or the optional camera username and password), that camera gets the same event sensors and the same two-way image and stream controls as a camera added directly. If the camera is not reachable from Home Assistant, motion and analytics come from the Wave event log, and two-way settings are limited to the advanced parameters Wave itself returns.
+
+## Supported devices
+
+- Hanwha Vision and Wisenet cameras and NVRs that speak SUNAPI over HTTP with Digest authentication.
+- A Wisenet Wave mediaserver (the Nx Witness API on port 7001).
+
+Event names were checked against an XNO-A9084R walk on 9 November 2026 (`tests/fixtures/xno_a9084r_walk.json`). Other models use the same SUNAPI names when they send them. NVR channel devices are represented when `DeviceType` says the unit is an NVR. That path is not yet backed by a recording from a real recorder.
+
+The integration can sit next to UniFi Protect and Home Assistant's ONVIF integration. It does not replace either of them.
+
+### Events
+
+On the XNO-A9084R the WiseAI name is `OpenSDK.<App>.<AppEvent>`. The app id is ignored. The first time a rule is seen, an extra binary sensor is added, named like `Line crossing FrontYard`. The aggregate sensor stays as well, named `Any person`, `Any motion`, and so on.
+
+| Sensor | What turns it on |
+| --- | --- |
+| Person | `Person`, `Human`, `People`, or `Pedestrian`, or an object count above zero |
+| Line crossing | `LineCrossing`, or `VideoAnalytics.Passing` |
+| Intrusion, enter, exit, appear | `IvaArea` with that action |
+| Loitering | An action or name of `Loitering` |
+| Tailgating | A name containing `tailgat` |
+| Motion | `MotionDetection`, including a WiseAI motion area |
+
+Person, line crossing, loitering, and tailgating are enabled by default. Audio classification, defocus, fog, mask, social distancing, and vehicle sub-types are created disabled. Names that still do not match are published on the Home Assistant event `hanwha_vision_event`.
+
+Person, face, plate, and vehicle detections turn off about 10 seconds after the last report, because the camera often sends only `state: true`. Motion, line crossing, and intrusion follow the clear the camera sends. Plate text and face images are not stored.
+
+## Configuration changes
+
+Image and stream changes stay behind **Allow configuration changes**. A new install leaves it off. Turn it on under the integration options.
+
+What can be sent:
+
+- `image.cgi` `action=set` for day/night, backlight compensation (including WDR), WDR level, brightness, contrast, sharpness, saturation, IR mode, defog, noise reduction, and flip/mirror.
+- `media.cgi` `videoprofile` `action=update` for the main and sub profiles: codec, resolution, frame rate, bitrate, bitrate control, GOP length (`GOVLength`), and WiseStream when that field is on the profile.
+- `media.cgi` `wisestream` `action=set` when WiseStream is a channel setting instead of a profile field.
+
+A control is created only when the camera's current view has the value and the camera describes the choices or the minimum and maximum. If `attributes.cgi` has no ranges, a built-in WiseNet X/P list is used and diagnostics mark `capability_source` as `fallback`. A codec change can take a few seconds to show up, so the integration keeps reading the setting back for up to 10 seconds. Accounts, passwords, network, certificates, firmware, reboot, PTZ, and alarm outputs are still refused.
+
+Day/night mode is shown as **Auto**, **Colour**, and **Black and white**. The values sent to the camera remain `Auto`, `Color`, and `BW`.
+
+## Troubleshooting
+
+| What you see | What to do |
+| --- | --- |
+| HTTP 490, or "account blocked" | Wait for the camera to clear the lockout. Submit the password once in the repair flow. The integration will not retry. |
+| Could not connect | Check the host, the port, and whether HTTPS is required. Wave is usually port 7001 with HTTPS. |
+| Certificate error | The device is using a self-signed certificate. Turn off **Verify SSL certificate** only if you trust that device. |
+| Wave listed no cameras | The account can sign in but `/devices` returned nothing. Confirm the cameras are online in the Wave client. |
+| No image or stream controls | **Allow configuration changes** is off, or the camera did not describe that setting. |
+| A codec change reports an error after a few seconds | The camera did not keep the new value within 10 seconds. The previous value remains. |
+| A detection stays on | Raise or lower **Detection auto-off** in the options. `0` keeps the last report. |
+| Event sensors are unavailable | The `monitordiff` stream is down. They come back when it reconnects. They do not stay on a stale "clear". |
+
+Diagnostics are downloaded from the device page. The password, username, serial, and MAC are removed. The attributes response is included, capped at 60 KB.
 
 ## Capture script
 
-The fixtures in this repository are **synthetic**. They follow the field names in Hanwha's public SUNAPI documents. They are **not** a recording from a real XNO-A9084R (or any other camera).
+The fixtures in this repository are synthetic, except `tests/fixtures/xno_a9084r_walk.json`, which is a redacted walk from an XNO-A9084R. The other fixtures follow the field names in Hanwha's public SUNAPI documents.
 
-When you can reach a camera on your LAN, run the read-only capture and use it to replace those fixtures later:
+When you can reach a camera on your LAN:
 
 ```bash
 export HV_USER='the SUNAPI user'
@@ -90,46 +171,43 @@ export HV_PASS='the password'
 python scripts/capture.py --host 192.168.42.189 --port 80 --duration 180
 ```
 
-- Credentials are read from `HV_USER` and `HV_PASS` only. There are no password arguments, so they do not land in the shell history.
-- `--use-ssl` and `--insecure` cover HTTPS.
-- `--duration` is how many seconds of `monitordiff` to record (default 180, maximum 600). Walk or drive through the scene if you want person, vehicle, and line events in the file.
-- Output defaults to `hanwha-capture.json`, which is gitignored. Serials, MAC addresses, and the host are replaced. Review the file before sharing it. It can still contain site-specific names.
-
-The script exits with code 2 on HTTP 490 and does not try again. It never sends `set`, `control`, `update`, `add`, or `remove`.
-
-## Configuration changes
-
-Version 0.3.0 can change image and stream settings when **Allow configuration changes** is on. A Wisenet Wave server uses the same option for two-way settings on each camera it can reach. A codec change can take a few seconds to show up, so the integration keeps reading the setting back for up to 10 seconds before reporting that the camera rejected it. New installs leave it off. Turn it on under the integration options. Ranges come from `attributes.cgi` when the camera describes them. If that document has no ranges, the integration uses a built-in WiseNet X/P list (day/night, sharpness 1–32, WDR, and profile frame rate, bitrate and the resolutions the profile view already lists) and diagnostics mark `capability_source` as `fallback`. The diagnostics download also includes the attributes response (first 60 KB, no credentials) and the camera, image and profile view key names.
-
-Person, face, plate and vehicle detections turn off about 10 seconds after the last report. The camera often sends only `state: true` for those. The delay is **Detection auto-off** in the options (0 keeps the last report). A reconnect does not restore a stale detection from the camera's stored snapshot. Motion, line crossing and intrusion still follow the clear the camera sends. The generic sensors are named `Any person` and so on, next to the per-rule sensor.
-
-What is sent is limited to:
-
-- `image.cgi` `action=set` for day/night, backlight compensation (including WDR), WDR level, brightness, contrast, sharpness, saturation, IR mode, defog, noise reduction, and flip/mirror.
-- `media.cgi` `videoprofile` `action=update` for the main and sub profiles: codec, resolution, frame rate, bitrate, bitrate control, GOP length (SUNAPI's `GOVLength`), and WiseStream when that field is on the profile.
-- `media.cgi` `wisestream` `action=set` when WiseStream is a channel setting instead of a profile field.
-
-A control is created only when the camera's current view has the value and `attributes.cgi` lists the choices or the minimum and maximum. Sliders wait until the drag settles. Changes are sent one at a time. Each change is read back; if the camera does not keep it, Home Assistant reports an error and the entity stays on the previous value. Profile changes refresh the RTSP URIs afterwards.
-
-Accounts, passwords, network, certificates, firmware, and reboot are still refused.
-
-Which of these the XNO-A9084R actually exposes, and the exact WiseStream token, still has to be confirmed from `attributes.cgi` on that camera. The names above are the SUNAPI fields. The legal values are not guessed.
-
-## Development
-
-```bash
-python -m pip install -r requirements_test.txt
-python -m pytest
-```
-
-GitHub Actions runs pytest, [hassfest](https://developers.home-assistant.io/blog/2020/04/16/hassfest/), and [HACS validation](https://www.hacs.xyz/docs/publish/action/).
+Credentials are read from `HV_USER` and `HV_PASS` only. `--use-ssl` and `--insecure` cover HTTPS. Output defaults to `hanwha-capture.json`, which is gitignored. The script exits with code 2 on HTTP 490 and never sends `set`, `control`, `update`, `add`, or `remove`.
 
 ## Not in this version
 
-- No PTZ and no relay or alarm-output control. Day/night, WDR, and stream profile changes are available only when configuration changes are enabled, and only for values the camera's attributes list.
-- No IP Installer discovery and no ONVIF metadata (object boxes).
-- NVR channel devices are represented when `DeviceType` says the unit is an NVR, but that path is not yet backed by a real recorder capture.
-- Plate text and face images are stripped from events, the bus payload, and diagnostics. They are not stored.
+- No PTZ, and no relay or alarm-output control.
+- No IP Installer discovery, and no ONVIF metadata (object boxes).
+- NVR channels are represented, but that path has not been checked against a real recorder.
+
+## Development
+
+Version numbers, tags, and the changelog are described in [CONTRIBUTING.md](CONTRIBUTING.md). The history of each version is in [CHANGELOG.md](CHANGELOG.md).
+
+```bash
+python -m pip install -r requirements_test.txt
+python scripts/check_version.py
+python -m pytest
+```
+
+GitHub Actions runs the version check, pytest, [hassfest](https://developers.home-assistant.io/blog/2020/04/16/hassfest/), and [HACS validation](https://www.hacs.xyz/docs/publish/action/).
+
+## Credits and acknowledgements
+
+**Maintainer.** [Innovate and Automate](https://ianda.com.au) maintains this integration (`@ianda-tech`). The copyright notice in [LICENSE](LICENSE) is `Copyright (c) 2026 ianda-tech`. That notice is unchanged.
+
+**Origin.** This repository was not forked from another project. The git history starts here. The SUNAPI client in `custom_components/hanwha_vision/hanwha_sunapi` was written for this integration. Its Digest handshake follows [RFC 7616](https://www.rfc-editor.org/rfc/rfc7616) and is not copied from another SUNAPI library.
+
+**Libraries.** The integration runs inside Home Assistant and uses the HTTP client and ffmpeg that Home Assistant provides. No code was adapted from another camera integration.
+
+**Hanwha Vision documentation.** Camera behaviour follows Hanwha Vision's SUNAPI documents on [STEP](https://step.hanwhavision.com/) (SUNAPI v2.6.8). Wave behaviour follows the Wisenet Wave mediaserver REST API. Those documents are not included in this repository.
+
+**Home Assistant and HACS.** The config flow, entities, and translations follow [Home Assistant](https://www.home-assistant.io/) custom-integration practice. Installation is aimed at [HACS](https://www.hacs.xyz/).
+
+**Logo.** The icon and the logo are the official Hanwha Vision mark. They come from the English RGB horizontal lockup `Hanwha Vision_RGB_EH.ai` in `Hanwha-Vision-EN-CI.zip`, which Hanwha Vision published on its [corporate identity page](https://www.hanwhavision.com/ko/about-us/company/ci/). That page is no longer served at the old address. The zip used here is the copy archived on 18 January 2024: [Wayback Machine](https://web.archive.org/web/20240118105746/https://www.hanwhavision.com/ko/about-us/company/ci/). There is no Hanwha Vision or Wisenet entry in [home-assistant/brands](https://github.com/home-assistant/brands). The square icon is the symbol from that lockup. `dark_logo.png` is the same lockup with the wordmark in white so it remains readable on a dark background. The orange symbol is unchanged.
+
+**Illustrations.** The pictures in `docs/images` were drawn for this README. They are not product photographs and not captures of a live Home Assistant system.
+
+Hanwha Vision, Wisenet and WAVE are trademarks of Hanwha Vision Co., Ltd. This is an unofficial community integration and is not affiliated with or endorsed by Hanwha Vision.
 
 ## Licence
 

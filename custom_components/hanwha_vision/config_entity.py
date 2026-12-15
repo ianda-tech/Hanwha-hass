@@ -10,7 +10,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .controls import PreparedControl, lookup_value
 from .coordinator import HanwhaCoordinator
-from .entity import build_device_info
+from .entity import _identifier, build_device_info
 from .hanwha_sunapi.errors import SunapiError
 from .runtime import HanwhaConfigEntry
 
@@ -35,7 +35,7 @@ class HanwhaConfigEntity(CoordinatorEntity[HanwhaCoordinator]):
         self._entry = entry
         self._control = control
         snapshot = self.coordinator.data
-        identifier = snapshot.device.unique_id or entry.unique_id or entry.entry_id
+        identifier = _identifier(snapshot, entry)
         profile = "" if control.profile_id is None else f"_p{control.profile_id}"
         role = "" if not control.role else f"_{control.role}"
         self._attr_unique_id = (

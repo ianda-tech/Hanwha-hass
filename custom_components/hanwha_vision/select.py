@@ -33,13 +33,31 @@ class HanwhaSelect(HanwhaConfigEntity, SelectEntity):
 
     def __init__(self, entry: HanwhaConfigEntry, control, binding=None) -> None:
         super().__init__(entry, control, binding)
-        self._attr_options = list(control.options)
+        options = list(control.options)
+        if control.translation_key == "day_night":
+            # Hassfest requires lowercase state keys. SUNAPI still uses Auto, Color, BW.
+            options = [option.lower() for option in options]
+        self._attr_options = options
 
     @property
     def current_option(self) -> str | None:
-        return self._current()
+        current = self._current()
+        if current is None:
+            return None
+        if self._control.translation_key == "day_night":
+            return current.lower()
+        return current
 
     async def async_select_option(self, option: str) -> None:
         if option not in self._attr_options:
             return
-        await self._async_write(option)
+        await self._async_write(self._device_value(option))
+
+    def _device_value(self, option: str) -> str:
+        """Map a Home Assistant option back to the camera's spelling."""
+        if self._control.translation_key != "day_night":
+            return option
+        for raw in self._control.options:
+            if raw.lower() == option:
+                return raw
+        return option

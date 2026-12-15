@@ -56,6 +56,25 @@ def human_rule_name(
     return f"{label} {pretty}"
 
 
+def canonical_rule_id(rule_id: str | None) -> str | None:
+    """Return a stable rule id, or None when the value would mint a new entity.
+
+    Object trackers sometimes send a fresh UUID or a long token per detection.
+    Those stay on the aggregate sensor. A numeric area index is normalised so
+    ``01`` and ``1`` are the same sensor.
+    """
+    if rule_id is None:
+        return None
+    text = str(rule_id).strip()
+    if not text or len(text) > 64:
+        return None
+    if re.fullmatch(r"[0-9a-fA-F-]{32,}", text):
+        return None
+    if text.isdigit():
+        return str(int(text))
+    return text
+
+
 def parse_rule_unique_id(unique_id: str, identifier: str) -> dict[str, object] | None:
     """Recover channel, kind and rule id from a dynamic sensor unique id."""
     prefix = f"{identifier}_ch"

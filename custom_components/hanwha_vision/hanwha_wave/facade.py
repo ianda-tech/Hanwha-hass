@@ -15,10 +15,11 @@ from ..hanwha_sunapi.errors import (
     SunapiError,
 )
 from ..hanwha_sunapi.fallback import fallback_capabilities
-from ..hanwha_sunapi.models import DeviceInfo, DeviceSnapshot, StreamEndpoint
+from ..hanwha_sunapi.models import AnalyticsRule, DeviceInfo, DeviceSnapshot, StreamEndpoint, VideoProfile
 from .client import WaveDevice, WaveServer
 from .events import events_from_wave_records
 from .settings import advanced_to_capabilities
+from ..wave_names import camera_name, usable_model, wave_registry_id
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -36,6 +37,8 @@ class WaveCameraClient:
         self.device = device
         self.sunapi = sunapi
         self.host = device.host or wave.host
+        self.via_registry_id: str | None = None
+        self.publish_mac = True
         self.collection_warnings: list[str] = []
         self.attributes_report: list[dict[str, Any]] = []
         self.parsed_attributes: dict = {}
@@ -50,19 +53,13 @@ class WaveCameraClient:
             await self.sunapi.close()
 
     async def collect_snapshot(self) -> DeviceSnapshot:
-        """Prefer the camera's own SUNAPI snapshot, with Wave streams."""
+        """Prefer the camera's own SUNAPI snapshot, with Wave streams and names."""
+        await self._refresh_device()
         if self.sunapi is not None:
             snapshot = await self.sunapi.collect_snapshot()
-            self.collection_warnings = list(self.sunapi.collection_warnings)
-            self.attributes_report = list(self.sunapi.attributes_report)
-            return replace(
-                snapshot,
-                device=replace(
-                    snapshot.device,
-                    device_name=snapshot.device.device_name or self.device.name,
-                ),
-                streams=_wave_streams(self.wave, self.device),
-            )
+            self.collection_warnings = list(getattr(self.sunapi, "collection_warnings", []))
+            self.attributes_report = list(getattr(self.sunapi, "attributes_report", []))
+            return self._as_wave_camera(snapshot, streams=_wave_streams(self.wave, self.device))
         views, capabilities = {}, {}
         try:
             document = await self.wave.advanced(self.device.device_id)
@@ -79,18 +76,60 @@ class WaveCameraClient:
             self.collection_warnings.append(
                 "Wave did not return image ranges for this camera"
             )
-        return DeviceSnapshot(
-            device=DeviceInfo(
-                model=self.device.model,
-                mac_address=self.device.mac,
-                device_name=self.device.name,
-                device_type="Camera",
-                serial_number=self.device.device_id,
+        return self._as_wave_camera(
+            DeviceSnapshot(
+                device=DeviceInfo(
+                    model=self.device.model,
+                    mac_address=self.device.mac,
+                    device_name=self.device.name,
+                    device_type="Camera",
+                    serial_number=None,
+                ),
+                streams=_wave_streams(self.wave, self.device),
+                views=views,
+                capabilities=capabilities,
+                capability_source=source,
+            )
+        )
+
+    async def _refresh_device(self) -> None:
+        refresh = getattr(self.wave, "refresh_device", None)
+        if refresh is None:
+            return
+        try:
+            updated = await refresh(self.device.device_id)
+        except (ConnectionError, TimeoutError, OSError):
+            return
+        if updated is not None:
+            self.device = updated
+            self.host = updated.host or self.host
+
+    def _as_wave_camera(self, snapshot: DeviceSnapshot, streams: list[StreamEndpoint] | None = None) -> DeviceSnapshot:
+        """Name and identify the camera from the Wave resource, not the camera."""
+        device = snapshot.device
+        model = usable_model(self.device.model, device.model)
+        name = camera_name(self.device.name, model, device.device_name)
+        url = _camera_url(self.device)
+        profiles = snapshot.profiles
+        rules = snapshot.rules
+        if not device.is_nvr:
+            profiles = [_on_channel_zero(profile) for profile in profiles]
+            rules = [_rule_on_channel_zero(rule) for rule in rules]
+        return replace(
+            snapshot,
+            device=replace(
+                device,
+                device_name=name,
+                model=model,
+                mac_address=device.mac_address or self.device.mac,
             ),
-            streams=_wave_streams(self.wave, self.device),
-            views=views,
-            capabilities=capabilities,
-            capability_source=source,
+            profiles=profiles,
+            rules=rules,
+            streams=streams if streams is not None else snapshot.streams,
+            registry_id=wave_registry_id(self.device.device_id),
+            via_registry_id=self.via_registry_id,
+            publish_mac=self.publish_mac,
+            configuration_url=url,
         )
 
     async def check_events(self) -> list:
@@ -186,6 +225,27 @@ def _wave_streams(wave: WaveServer, device: WaveDevice) -> list[StreamEndpoint]:
             uri=wave.rtsp(device, secondary=True),
         ),
     ]
+
+
+def _on_channel_zero(profile: VideoProfile) -> VideoProfile:
+    if profile.channel == 0:
+        return profile
+    return replace(profile, channel=0)
+
+
+def _rule_on_channel_zero(rule: AnalyticsRule) -> AnalyticsRule:
+    if rule.channel == 0:
+        return rule
+    return replace(rule, channel=0, rule_id=f"ch{rule.channel}:{rule.rule_id}")
+
+
+def _camera_url(device: WaveDevice) -> str | None:
+    if device.url and "://" in device.url:
+        return device.url
+    if not device.host:
+        return None
+    scheme = "https" if device.use_ssl else "http"
+    return f"{scheme}://{device.host}:{device.port}"
 
 
 def camera_host_from_url(url: str | None) -> str | None:

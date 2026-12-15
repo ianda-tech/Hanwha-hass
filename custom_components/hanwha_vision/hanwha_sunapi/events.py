@@ -243,6 +243,7 @@ def events_from_schema_item(item: dict[str, Any]) -> list[HanwhaEvent]:
     if name.lower().startswith("opensdk.") and rule_id:
         app_event = str(source.get("AppEvent") or name.rsplit(".", 1)[-1])
         rule_id = f"{app_event}:{rule_id}"
+    rule_id = _canonical_rule_id(rule_id)
     kinds = _kinds_for_schema(name, source, data)
     if not kinds:
         kinds = [("unknown", name, None)]
@@ -252,7 +253,7 @@ def events_from_schema_item(item: dict[str, Any]) -> list[HanwhaEvent]:
             kind=kind,
             channel=channel,
             state=state,
-            rule_id=item_rule if item_rule is not None else rule_id,
+            rule_id=_canonical_rule_id(item_rule) if item_rule is not None else rule_id,
             sub_type=sub_type,
             occurred_at=occurred,
             attributes=dict(attributes),
@@ -562,6 +563,20 @@ def _kind_from_path(path: str) -> tuple[str, str | None, str | None]:
     if mapped:
         return mapped, None, None
     return "unknown", path, None
+
+
+def _canonical_rule_id(rule_id: str | None) -> str | None:
+    """Drop ids that would create a new sensor on every detection."""
+    if rule_id is None:
+        return None
+    text = str(rule_id).strip()
+    if not text or len(text) > 64:
+        return None
+    if re.fullmatch(r"[0-9a-fA-F-]{32,}", text):
+        return None
+    if text.isdigit():
+        return str(int(text))
+    return text
 
 
 def _schema_rule_id(source: dict[str, Any], data: dict[str, Any]) -> str | None:

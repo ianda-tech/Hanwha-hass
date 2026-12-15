@@ -16,5 +16,19 @@
   "integration_type": "device",
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/ianda-tech/Hanwha-hass/issues",
-  "version": "0.3.0"
+  "version": "2.1.0",
+  "zeroconf": [
+    {
+      "type": "_http._tcp.local.",
+      "name": "hanwha*"
+    },
+    {
+      "type": "_http._tcp.local.",
+      "name": "wisenet*"
+    },
+    {
+      "type": "_http._tcp.local.",
+      "name": "samsungtechwin*"
+    }
+  ]
 }

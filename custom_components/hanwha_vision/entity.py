@@ -79,9 +79,10 @@ def build_device_info(
             via_device=(DOMAIN, parent),
         )
     connections: set[tuple[str, str]] = set()
-    mac = _normalise_mac(device.mac_address)
+    mac = _normalise_mac(device.mac_address) if snapshot.publish_mac else None
     if mac:
         connections.add((CONNECTION_NETWORK_MAC, mac))
+    via = (DOMAIN, snapshot.via_registry_id) if snapshot.via_registry_id else None
     return DeviceInfo(
         identifiers={(DOMAIN, parent)},
         connections=connections,
@@ -89,12 +90,13 @@ def build_device_info(
         model=device.model,
         sw_version=device.firmware_version,
         name=name,
-        configuration_url=f"{scheme}://{host}:{port}",
+        configuration_url=snapshot.configuration_url or f"{scheme}://{host}:{port}",
+        via_device=via,
     )
 
 
 def _identifier(snapshot: DeviceSnapshot, entry: HanwhaConfigEntry) -> str:
-    return snapshot.device.unique_id or entry.unique_id or entry.entry_id
+    return snapshot.registry_id or snapshot.device.unique_id or entry.unique_id or entry.entry_id
 
 
 def _normalise_mac(value: str | None) -> str | None:

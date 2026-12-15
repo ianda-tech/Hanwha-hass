@@ -21,18 +21,23 @@ from homeassistant.helpers.device_registry import format_mac
 from .const import (
     CONF_CONNECTION,
     CONF_MAC,
+    CONF_MANAGED_CAMERAS,
+    CONF_SERVER_NAME,
     CONF_USE_SSL,
     CONNECTION_SUNAPI,
     CONNECTION_WAVE,
     DEFAULT_PORT,
     DEFAULT_WAVE_PORT,
     DOMAIN,
+    FALLBACK_ENTRY_TITLE,
     DEFAULT_AI_AUTO_OFF,
     OPT_AI_AUTO_OFF,
     OPT_ALLOW_CONFIG,
     OPT_DIAGNOSTICS,
     OPT_SUB_STREAM,
 )
+from .discovery import discovery_title, read_model_without_auth
+from .wave_names import camera_record, iter_managed, managed_match, usable_model
 from .hanwha_wave.client import WaveServer
 from .hanwha_sunapi.client import SunapiClient
 from .hanwha_sunapi.errors import (
@@ -74,6 +79,9 @@ class HanwhaConfigFlow(ConfigFlow, domain=DOMAIN):
         """Start with no discovery hints."""
         self._discovered_host: str | None = None
         self._discovered_mac: str | None = None
+        self._discovered_port: int | None = None
+        self._discovered_connection: str | None = None
+        self._discovery_title: str | None = None
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -100,8 +108,18 @@ class HanwhaConfigFlow(ConfigFlow, domain=DOMAIN):
                     await self.async_set_unique_id(info.unique_id)
                     self._abort_if_unique_id_configured()
                     mac = _normalise_mac(info.mac_address) or self._discovered_mac
+                    title = info.device_name or info.model or user_input[CONF_HOST]
+                    if self._discovery_title:
+                        model = usable_model(info.model)
+                        host = user_input[CONF_HOST].strip()
+                        title = (
+                            f"Hanwha Vision {model} ({host})"
+                            if model
+                            else self._discovery_title
+                        )
+                        self.context["title_placeholders"] = {"name": title}
                     return self.async_create_entry(
-                        title=info.device_name or info.model or user_input[CONF_HOST],
+                        title=title,
                         data={
                             CONF_CONNECTION: CONNECTION_SUNAPI,
                             CONF_HOST: user_input[CONF_HOST].strip(),
@@ -115,10 +133,10 @@ class HanwhaConfigFlow(ConfigFlow, domain=DOMAIN):
                     )
         suggested = {
             CONF_HOST: self._discovered_host or "",
-            CONF_PORT: DEFAULT_PORT,
-            CONF_USE_SSL: False,
-            CONF_VERIFY_SSL: True,
-            CONF_CONNECTION: CONNECTION_SUNAPI,
+            CONF_PORT: self._discovered_port or DEFAULT_PORT,
+            CONF_USE_SSL: (self._discovered_port or DEFAULT_PORT) in {443, DEFAULT_WAVE_PORT},
+            CONF_VERIFY_SSL: self._discovered_connection != CONNECTION_WAVE,
+            CONF_CONNECTION: self._discovered_connection or CONNECTION_SUNAPI,
         }
         return self.async_show_form(
             step_id="user",
@@ -134,6 +152,8 @@ class HanwhaConfigFlow(ConfigFlow, domain=DOMAIN):
         """
         mac = _normalise_mac(discovery_info.macaddress)
         host = discovery_info.ip
+        if managed_match(iter_managed(self.hass), mac=mac, host=host, serial=None):
+            return self.async_abort(reason="already_on_wave")
         if mac:
             for entry in self._async_current_entries(include_ignore=False):
                 entry_mac = _normalise_mac(entry.data.get(CONF_MAC))
@@ -146,7 +166,63 @@ class HanwhaConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self.async_abort(reason="already_configured")
         self._discovered_host = host
         self._discovered_mac = mac
-        return await self.async_step_user()
+        self._discovered_port = DEFAULT_PORT
+        self._discovered_connection = CONNECTION_SUNAPI
+        model = await read_model_without_auth(host, DEFAULT_PORT, False)
+        await self._async_show_discovered(
+            discovery_title(
+                kind="camera",
+                ip=host,
+                model=model,
+                hostname=getattr(discovery_info, "hostname", None),
+            )
+        )
+        return await self.async_step_confirm()
+
+    async def async_step_zeroconf(self, discovery_info: Any) -> ConfigFlowResult:
+        """Offer a camera or Wave server announced on the local network."""
+        ip = str(getattr(discovery_info, "host", None) or discovery_info.ip_address)
+        port = int(discovery_info.port or DEFAULT_PORT)
+        service_name = f"{getattr(discovery_info, 'name', '')} {getattr(discovery_info, 'type', '')}"
+        kind = (
+            "wave"
+            if port == DEFAULT_WAVE_PORT or "wave" in service_name.lower() or "nx" in service_name.lower()
+            else "camera"
+        )
+        if managed_match(iter_managed(self.hass), mac=None, host=ip, serial=None):
+            return self.async_abort(reason="already_on_wave")
+        self._discovered_host = ip
+        self._discovered_port = port
+        self._discovered_connection = CONNECTION_WAVE if kind == "wave" else CONNECTION_SUNAPI
+        model = None
+        if kind == "camera":
+            model = await read_model_without_auth(ip, port, port == 443)
+        await self._async_show_discovered(
+            discovery_title(
+                kind=kind,
+                ip=ip,
+                model=model,
+                hostname=getattr(discovery_info, "hostname", None),
+            )
+        )
+        return await self.async_step_confirm()
+
+    async def async_step_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show the discovered model and address before asking for a password."""
+        if user_input is not None:
+            return await self.async_step_user()
+        title = self._discovery_title or "Hanwha Vision"
+        return self.async_show_form(
+            step_id="confirm",
+            description_placeholders={"name": title},
+        )
+
+    async def _async_show_discovered(self, title: str) -> None:
+        """Set the title used by the discovered card and the confirm step."""
+        self._discovery_title = title
+        self.context["title_placeholders"] = {"name": title}
 
     async def async_step_reauth(
         self, entry_data: dict[str, Any]
@@ -317,8 +393,9 @@ class HanwhaConfigFlow(ConfigFlow, domain=DOMAIN):
             )
         await self.async_set_unique_id(f"wave:{server_id}")
         self._abort_if_unique_id_configured()
+        server_name = getattr(server, "system_name", None) or FALLBACK_ENTRY_TITLE
         return self.async_create_entry(
-            title="Wisenet Wave",
+            title=server_name,
             data={
                 CONF_CONNECTION: CONNECTION_WAVE,
                 CONF_HOST: user_input[CONF_HOST].strip(),
@@ -329,6 +406,8 @@ class HanwhaConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_VERIFY_SSL: bool(user_input[CONF_VERIFY_SSL]),
                 "camera_username": user_input.get("camera_username") or "",
                 "camera_password": user_input.get("camera_password") or "",
+                CONF_SERVER_NAME: server_name,
+                CONF_MANAGED_CAMERAS: [camera_record(camera) for camera in cameras],
             },
         )
 

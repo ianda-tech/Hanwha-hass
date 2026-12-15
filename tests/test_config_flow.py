@@ -6,7 +6,12 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-from homeassistant.config_entries import SOURCE_DHCP, SOURCE_REAUTH, SOURCE_RECONFIGURE
+from homeassistant.config_entries import (
+    SOURCE_DHCP,
+    SOURCE_REAUTH,
+    SOURCE_RECONFIGURE,
+    SOURCE_ZEROCONF,
+)
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -260,8 +265,16 @@ async def test_options_flow(hass: HomeAssistant, monkeypatch) -> None:
 async def test_dhcp_updates_existing_and_discovers_new(
     hass: HomeAssistant, monkeypatch
 ) -> None:
-    """A known MAC updates the host. An unknown MAC opens the user form."""
+    """A known MAC updates the host. An unknown MAC opens the confirm step."""
     patch_sunapi(monkeypatch)
+
+    async def _no_model(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(
+        "custom_components.hanwha_vision.config_flow.read_model_without_auth",
+        _no_model,
+    )
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="SYNTHETIC0001",
@@ -290,4 +303,113 @@ async def test_dhcp_updates_existing_and_discovers_new(
         ),
     )
     assert fresh["type"] is FlowResultType.FORM
-    assert fresh["step_id"] == "user"
+    assert fresh["step_id"] == "confirm"
+    assert fresh["description_placeholders"]["name"].endswith("(192.0.2.60)")
+
+
+async def test_dhcp_skips_a_camera_already_on_wave(hass: HomeAssistant) -> None:
+    """A discovered camera the Wave server already lists is not offered again."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="wave:srv-1",
+        title="DARSO-KSDE-WAVE",
+        data={
+            **_user_input(port=7001, use_ssl=True),
+            CONF_CONNECTION: CONNECTION_WAVE,
+            "server_name": "DARSO-KSDE-WAVE",
+            "managed_cameras": [
+                {
+                    "id": "cam-pool",
+                    "name": "7. Pool Side",
+                    "mac": "e4:30:22:00:00:07",
+                    "host": "192.0.2.212",
+                }
+            ],
+        },
+    )
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_DHCP},
+        data=SimpleNamespace(
+            ip="192.0.2.212", hostname="pool", macaddress="e43022000007"
+        ),
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_on_wave"
+
+
+async def test_discovered_card_uses_model_and_ip(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    """The discovered card and the finished entry show the model and address."""
+    patch_sunapi(monkeypatch)
+
+    async def _model(*_args, **_kwargs):
+        return "PNM-9085RQZ"
+
+    monkeypatch.setattr(
+        "custom_components.hanwha_vision.config_flow.read_model_without_auth",
+        _model,
+    )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_DHCP},
+        data=SimpleNamespace(
+            ip="192.168.1.50", hostname="cam", macaddress="e43022111111"
+        ),
+    )
+    assert result["step_id"] == "confirm"
+    assert result["description_placeholders"]["name"] == (
+        "Hanwha Vision PNM-9085RQZ (192.168.1.50)"
+    )
+    progress = next(
+        item
+        for item in hass.config_entries.flow.async_progress()
+        if item["flow_id"] == result["flow_id"]
+    )
+    assert progress["context"]["title_placeholders"]["name"] == (
+        "Hanwha Vision PNM-9085RQZ (192.168.1.50)"
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "user"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        _user_input(host="192.168.1.50"),
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Hanwha Vision XNO-A9084R (192.168.1.50)"
+
+
+async def test_zeroconf_wave_server_is_labelled_with_its_address(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    """A Wave announcement is labelled Wave server (address) before sign-in."""
+
+    async def _no_model(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(
+        "custom_components.hanwha_vision.config_flow.read_model_without_auth",
+        _no_model,
+    )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_ZEROCONF},
+        data=SimpleNamespace(
+            ip_address="192.168.1.10",
+            host="192.168.1.10",
+            port=7001,
+            hostname="darso-ksde-wave.local",
+            name="Wisenet WAVE._http._tcp.local.",
+            type="_http._tcp.local.",
+        ),
+    )
+    assert result["step_id"] == "confirm"
+    assert result["description_placeholders"]["name"] == "Wave server (192.168.1.10)"
+    progress = next(
+        item
+        for item in hass.config_entries.flow.async_progress()
+        if item["flow_id"] == result["flow_id"]
+    )
+    assert progress["context"]["title_placeholders"]["name"] == "Wave server (192.168.1.10)"

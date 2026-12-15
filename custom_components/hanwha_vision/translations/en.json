@@ -1,6 +1,10 @@
 {
   "config": {
+    "flow_title": "{name}",
     "step": {
+      "confirm": {
+        "description": "Set up {name}. A wrong password is tried once. HTTP 490 stops every further sign-in attempt."
+      },
       "user": {
         "description": "Use a dedicated User account. A wrong password is tried once; HTTP 490 stops all further sign-in attempts. For Wisenet Wave, choose that connection and use port 7001.",
         "data": {
@@ -68,6 +72,7 @@
     },
     "abort": {
       "already_configured": "This camera is already configured.",
+      "already_on_wave": "This camera is already managed by a Wisenet Wave server.",
       "unique_id_mismatch": "These credentials belong to a different camera."
     }
   },
@@ -244,9 +249,9 @@
       "day_night": {
         "name": "Day/night mode",
         "state": {
-          "Auto": "Auto",
-          "Color": "Colour",
-          "BW": "Black and white"
+          "auto": "Auto",
+          "color": "Colour",
+          "bw": "Black and white"
         }
       },
       "compensation": {

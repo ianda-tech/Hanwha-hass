@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import logging
 
+from homeassistant.config_entries import ConfigEntryDisabler
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 
 from .const import (
@@ -21,8 +24,15 @@ from .coordinator import HanwhaCoordinator
 from .hanwha_sunapi.client import SunapiClient
 from .listener import HanwhaEventListener
 from .runtime import CameraBinding, HanwhaConfigEntry, HanwhaRuntimeData
+from .entity_migration import (
+    ensure_server_device,
+    migrate_serial_entities,
+    remember_server,
+    retire_extra_wave_channels,
+)
 from .hanwha_wave.client import WaveServer
 from .hanwha_wave.facade import WaveCameraClient, open_sunapi
+from .wave_names import camera_record, matching_resources, normalise_mac, server_registry_id, shared_addresses
 
 __all__ = ["DOMAIN", "HanwhaConfigEntry"]
 
@@ -63,6 +73,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: HanwhaConfigEntry) -> b
             await binding.client.close()
         if entry.runtime_data.wave is not None:
             await entry.runtime_data.wave.close()
+        hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
     return unload_ok
 
 
@@ -110,9 +121,13 @@ async def _async_wave_cameras(hass: HomeAssistant, entry: HanwhaConfigEntry):
     camera_user = data.get("camera_username") or None
     camera_password = data.get("camera_password") or None
     verify = bool(data.get("verify_ssl", False))
+    _shared_hosts, shared_macs = shared_addresses(devices)
+    via = server_registry_id(getattr(wave, "server_id", None) or data["host"])
     for device in devices:
         sunapi = await open_sunapi(device, camera_user, camera_password, verify)
         client = WaveCameraClient(wave, device, sunapi)
+        client.via_registry_id = via
+        client.publish_mac = normalise_mac(device.mac) not in shared_macs
         coordinator = HanwhaCoordinator(hass, entry, client)
         try:
             await coordinator.async_config_entry_first_refresh()
@@ -127,8 +142,74 @@ async def _async_wave_cameras(hass: HomeAssistant, entry: HanwhaConfigEntry):
     if not bindings:
         await wave.close()
         raise ConfigEntryNotReady("None of the Wave cameras could be read")
+    for binding in bindings:
+        snapshot = binding.coordinator.data
+        wave_id = snapshot.registry_id or binding.client.device.device_id
+        serial = snapshot.device.serial_number
+        migrate_serial_entities(hass, entry, wave_id, serial)
+        if not snapshot.device.is_nvr:
+            retire_extra_wave_channels(hass, entry, wave_id)
+    await _retire_direct_entries(hass, entry, devices)
+    server_name = getattr(wave, "system_name", None) or entry.data.get("server_name") or entry.title
+    server_key = getattr(wave, "server_id", None) or data["host"]
+    configuration_url = getattr(wave, "base", None) or (
+        f"https://{data['host']}:{data['port']}"
+    )
+    ensure_server_device(hass, entry, server_key, server_name, configuration_url)
+    records = []
+    for binding in bindings:
+        snapshot = binding.coordinator.data
+        records.append(
+            camera_record(binding.client.device, snapshot.device.serial_number)
+        )
+    remember_server(hass, entry, getattr(wave, "system_name", None), records)
     wave.start_events(hass)
     return bindings, wave
+
+
+async def _retire_direct_entries(hass, entry, devices) -> None:
+    """A Wave server replaces a direct camera it lists.
+
+    One matching resource keeps that camera's entity ids. Several resources
+    on the same address are left as separate Wave cameras, and the direct
+    entry is disabled so it is not a third copy. Its history is not assigned
+    to one of them.
+    """
+    registry = er.async_get(hass)
+    dev_reg = dr.async_get(hass)
+    for direct in list(hass.config_entries.async_entries(DOMAIN)):
+        if direct.entry_id == entry.entry_id or direct.data.get(CONF_CONNECTION) == CONNECTION_WAVE:
+            continue
+        matched = matching_resources(direct, devices)
+        if not matched:
+            continue
+        if len(matched) > 1:
+            _LOGGER.info(
+                "Disabling %s because %s Wave resources share its address",
+                direct.title,
+                len(matched),
+            )
+            if direct.disabled_by is None:
+                await hass.config_entries.async_set_disabled_by(
+                    direct.entry_id, ConfigEntryDisabler.INTEGRATION
+                )
+            continue
+        device = matched[0]
+        migrate_serial_entities(hass, direct, device.device_id, direct.unique_id)
+        for entity in list(er.async_entries_for_config_entry(registry, direct.entry_id)):
+            registry.async_update_entity(entity.entity_id, config_entry_id=entry.entry_id)
+        previous = (
+            dev_reg.async_get_device(identifiers={(DOMAIN, direct.unique_id)})
+            if direct.unique_id
+            else None
+        )
+        if previous is not None:
+            dev_reg.async_update_device(
+                previous.id,
+                add_config_entry_id=entry.entry_id,
+                new_identifiers={(DOMAIN, device.device_id)},
+            )
+        await hass.config_entries.async_remove(direct.entry_id)
 
 
 def _report_controls(hass: HomeAssistant, entry: HanwhaConfigEntry) -> None:
