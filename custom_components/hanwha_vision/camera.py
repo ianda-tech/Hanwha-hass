@@ -23,9 +23,18 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Create main and sub cameras for each channel."""
-    snapshot = entry.runtime_data.coordinator.data
     include_sub = entry.options.get(OPT_SUB_STREAM, True)
-    channel_device = snapshot.device.is_nvr
+    entities: list[HanwhaCamera] = []
+    for binding in entry.runtime_data.cameras:
+        snapshot = binding.coordinator.data
+        channel_device = snapshot.device.is_nvr
+        entities.extend(
+            _cameras_for(entry, binding, snapshot, include_sub, channel_device)
+        )
+    async_add_entities(entities)
+
+
+def _cameras_for(entry, binding, snapshot, include_sub, channel_device):
     entities: list[HanwhaCamera] = []
     for channel in snapshot.channels:
         for role in ("main", "sub"):
@@ -41,9 +50,10 @@ async def async_setup_entry(
                     role=role,
                     channel_device=channel_device,
                     endpoint=endpoint,
+                    binding=binding,
                 )
             )
-    async_add_entities(entities)
+    return entities
 
 
 class HanwhaCamera(CoordinatorEntity[HanwhaCoordinator], Camera):
@@ -65,9 +75,10 @@ class HanwhaCamera(CoordinatorEntity[HanwhaCoordinator], Camera):
         role: str,
         channel_device: bool,
         endpoint: StreamEndpoint | None,
+        binding=None,
     ) -> None:
         """Create a camera for one profile role."""
-        coordinator = entry.runtime_data.coordinator
+        coordinator = (binding or entry.runtime_data).coordinator
         CoordinatorEntity.__init__(self, coordinator)
         Camera.__init__(self)
         self._entry = entry
@@ -106,7 +117,7 @@ class HanwhaCamera(CoordinatorEntity[HanwhaCoordinator], Camera):
         endpoint = self._current_endpoint()
         profile = endpoint.profile_id if endpoint else None
         try:
-            return await self._entry.runtime_data.client.get_snapshot(
+            return await self.coordinator.client.get_snapshot(
                 self._channel, profile
             )
         except (SunapiAuthError, SunapiAccountLocked):

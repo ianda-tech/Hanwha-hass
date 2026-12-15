@@ -21,8 +21,9 @@ async def async_setup_entry(
     if not entry.options.get(OPT_ALLOW_CONFIG, False):
         return
     async_add_entities(
-        HanwhaSelect(entry, control)
-        for control in prepare_controls(entry.runtime_data.coordinator.data)
+        HanwhaSelect(entry, control, binding)
+        for binding in entry.runtime_data.cameras
+        for control in prepare_controls(binding.coordinator.data)
         if control.kind == "select"
     )
 
@@ -30,8 +31,8 @@ async def async_setup_entry(
 class HanwhaSelect(HanwhaConfigEntity, SelectEntity):
     """One camera enumeration."""
 
-    def __init__(self, entry: HanwhaConfigEntry, control) -> None:
-        super().__init__(entry, control)
+    def __init__(self, entry: HanwhaConfigEntry, control, binding=None) -> None:
+        super().__init__(entry, control, binding)
         self._attr_options = list(control.options)
 
     @property

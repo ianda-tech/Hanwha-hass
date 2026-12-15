@@ -1,0 +1,367 @@
+"""Login, camera list, thumbnails and event polling for one Wave server."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import ssl
+from collections import defaultdict
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import urlparse
+
+import aiohttp
+from aiohttp import ClientSession, ClientTimeout, TCPConnector
+
+_LOGGER = logging.getLogger(__name__)
+
+_CAMERA_TYPES = {"camera", "encoder", "multisensorcamera", "io module"}
+_LOGIN_PATHS = ("/rest/v3/login/sessions", "/rest/v2/login/sessions", "/rest/v1/login/sessions")
+_DEVICE_PATHS = ("/rest/v3/devices", "/rest/v2/devices", "/rest/v1/devices")
+_EVENT_PATHS = (
+    "/rest/v3/servers/{server}/events",
+    "/rest/v2/servers/{server}/events",
+    "/rest/v1/servers/{server}/events",
+)
+
+
+@dataclass(frozen=True)
+class WaveDevice:
+    """One camera reported by a Wave server."""
+
+    device_id: str
+    name: str
+    url: str | None
+    mac: str | None
+    model: str | None
+    vendor: str | None
+    server_id: str | None
+    username: str | None
+    password: str | None
+    logical_id: str | None
+
+    @property
+    def host(self) -> str | None:
+        if not self.url:
+            return None
+        return urlparse(self.url).hostname
+
+    @property
+    def port(self) -> int:
+        if not self.url:
+            return 80
+        parsed = urlparse(self.url)
+        if parsed.port:
+            return parsed.port
+        return 443 if parsed.scheme == "https" else 80
+
+    @property
+    def use_ssl(self) -> bool:
+        return bool(self.url and urlparse(self.url).scheme == "https")
+
+
+def devices_from_payload(payload: Any) -> list[WaveDevice]:
+    """Normalise a devices response into cameras only."""
+    rows = payload
+    if isinstance(payload, dict):
+        rows = (
+            payload.get("devices")
+            or payload.get("items")
+            or payload.get("reply")
+            or []
+        )
+    if not isinstance(rows, list):
+        return []
+    devices: list[WaveDevice] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        kind = str(
+            row.get("deviceType") or row.get("type") or row.get("device_type") or "camera"
+        )
+        compact_kind = kind.lower().replace(" ", "")
+        if compact_kind in {"iomodule", "server"}:
+            continue
+        if "camera" not in compact_kind and compact_kind not in {"encoder", "multisensor"}:
+            continue
+        device_id = str(row.get("id") or row.get("physicalId") or "")
+        if not device_id:
+            continue
+        credentials = row.get("credentials") if isinstance(row.get("credentials"), dict) else {}
+        devices.append(
+            WaveDevice(
+                device_id=device_id,
+                name=str(row.get("name") or row.get("url") or device_id),
+                url=row.get("url") or row.get("streamUrl") or None,
+                mac=_text(row.get("mac") or row.get("physicalId")),
+                model=_text(row.get("model")),
+                vendor=_text(row.get("vendor") or row.get("manufacturer")),
+                server_id=_text(row.get("serverId") or row.get("server_id")),
+                username=_text(credentials.get("user") or credentials.get("username")),
+                password=_text(credentials.get("password")),
+                logical_id=_text(row.get("logicalId") or row.get("logical_id")),
+            )
+        )
+    return devices
+
+
+class WaveServer:
+    """One Wisenet Wave mediaserver session."""
+
+    def __init__(
+        self,
+        host: str,
+        *,
+        port: int = 7001,
+        username: str,
+        password: str,
+        use_ssl: bool = True,
+        verify_ssl: bool = False,
+    ) -> None:
+        self.host = host.strip().strip("[]")
+        self.port = int(port)
+        self.username = username
+        self.password = password
+        self.use_ssl = use_ssl
+        self.verify_ssl = verify_ssl
+        self.server_id: str | None = None
+        self.token: str | None = None
+        self._session: ClientSession | None = None
+        self._queues: dict[str, asyncio.Queue] = defaultdict(asyncio.Queue)
+        self._task: asyncio.Task | None = None
+        self._stop = asyncio.Event()
+        self._seen: set[str] = set()
+        self._event_path: str | None = None
+
+    @property
+    def base(self) -> str:
+        scheme = "https" if self.use_ssl else "http"
+        return f"{scheme}://{self.host}:{self.port}"
+
+    def rtsp(self, device: WaveDevice, *, secondary: bool = False) -> str:
+        """RTSP URL served by Wave for one camera. Credentials are added later."""
+        query = "?stream=1" if secondary else ""
+        return f"rtsp://{self.host}:{self.port}/{device.device_id}{query}"
+
+    async def open(self) -> None:
+        if self._session is not None and not self._session.closed:
+            return
+        connector = TCPConnector(ssl=self._ssl())
+        self._session = ClientSession(
+            timeout=ClientTimeout(total=30),
+            connector=connector,
+            raise_for_status=False,
+        )
+
+    async def close(self) -> None:
+        self._stop.set()
+        task = self._task
+        self._task = None
+        if task is not None and not task.done():
+            task.cancel()
+        session = self._session
+        self._session = None
+        if session is not None and not session.closed:
+            if self.token:
+                try:
+                    await session.delete(
+                        f"{self.base}/rest/v2/login/sessions/{self.token}",
+                        headers=self._headers(),
+                    )
+                except aiohttp.ClientError:
+                    pass
+            await session.close()
+
+    async def login(self) -> str:
+        """Create a bearer session and return the server id."""
+        await self.open()
+        assert self._session is not None
+        payload = {"username": self.username, "password": self.password, "setCookie": False}
+        last_error = "Wave did not accept the login"
+        for path in _LOGIN_PATHS:
+            try:
+                async with self._session.post(f"{self.base}{path}", json=payload) as response:
+                    body = await response.json(content_type=None)
+                    if response.status in {401, 403}:
+                        raise PermissionError(last_error)
+                    if response.status >= 400 or not isinstance(body, dict) or not body.get("token"):
+                        last_error = f"Wave login {path} returned {response.status}"
+                        continue
+                    self.token = str(body["token"])
+            except PermissionError:
+                raise
+            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:
+                raise ConnectionError(f"Cannot reach Wave at {self.host}:{self.port}") from err
+            break
+        else:
+            raise ConnectionError(last_error)
+        info = await self._get_json("/rest/v2/system/info") or await self._get_json(
+            "/rest/v1/system/info"
+        )
+        if isinstance(info, dict):
+            self.server_id = _text(
+                info.get("serverId") or info.get("localId") or info.get("id")
+            )
+        self.server_id = self.server_id or self.host
+        return self.server_id
+
+    async def cameras(self) -> list[WaveDevice]:
+        for path in _DEVICE_PATHS:
+            payload = await self._get_json(path)
+            if payload is None:
+                continue
+            devices = devices_from_payload(payload)
+            if devices or isinstance(payload, list):
+                return devices
+        return []
+
+    async def thumbnail(self, device_id: str) -> bytes:
+        await self.open()
+        assert self._session is not None
+        for path in (
+            f"/rest/v2/devices/{device_id}/image",
+            f"/ec2/cameraThumbnail?cameraId={device_id}",
+        ):
+            try:
+                async with self._session.get(
+                    f"{self.base}{path}", headers=self._headers()
+                ) as response:
+                    if response.status >= 400:
+                        continue
+                    content = await response.read()
+                    if content.startswith(b"\xff\xd8"):
+                        return content
+            except (aiohttp.ClientError, asyncio.TimeoutError):
+                continue
+        raise ConnectionError("Wave did not return a JPEG thumbnail")
+
+    async def advanced(self, device_id: str) -> Any:
+        for path in (
+            f"/rest/v2/devices/{device_id}/advancedParameters",
+            f"/rest/v1/devices/{device_id}/advanced",
+        ):
+            payload = await self._get_json(path)
+            if payload:
+                return payload
+        return None
+
+    async def write_advanced(self, device_id: str, parameter: str, value: str) -> None:
+        await self.open()
+        assert self._session is not None
+        body = {"parameters": {parameter: value}, "id": parameter, "value": value}
+        path = f"/rest/v2/devices/{device_id}/advancedParameters"
+        async with self._session.patch(
+            f"{self.base}{path}", json=body, headers=self._headers()
+        ) as response:
+            if response.status >= 400:
+                raise ConnectionError(f"Wave refused {parameter}")
+
+    def subscribe(self, device_id: str) -> asyncio.Queue:
+        return self._queues[device_id]
+
+    def start_events(self, hass) -> None:
+        """Poll the event log and fan records out to camera queues."""
+        if self._task is not None:
+            return
+        self._task = hass.async_create_task(self._poll_events())
+
+    async def iter_device_events(self, device_id: str) -> AsyncIterator[dict[str, Any]]:
+        queue = self.subscribe(device_id)
+        while not self._stop.is_set():
+            record = await queue.get()
+            if record is None:
+                return
+            yield record
+
+    async def _poll_events(self) -> None:
+        while not self._stop.is_set():
+            try:
+                records = await self._fetch_events()
+            except (aiohttp.ClientError, asyncio.TimeoutError, ConnectionError):
+                _LOGGER.debug("Wave event poll failed for %s", self.host)
+                records = []
+            for record in records:
+                if not isinstance(record, dict):
+                    continue
+                stamp = str(
+                    record.get("eventTimestampUsec")
+                    or record.get("timestamp")
+                    or record.get("eventTimestamp")
+                    or ""
+                )
+                identity = "|".join(
+                    (
+                        str(record.get("eventResourceId") or ""),
+                        str(record.get("eventType") or ""),
+                        stamp,
+                    )
+                )
+                if identity in self._seen:
+                    continue
+                self._seen.add(identity)
+                if len(self._seen) > 4000:
+                    self._seen.clear()
+                resource = str(record.get("eventResourceId") or record.get("resourceId") or "")
+                queue = self._queues.get(resource)
+                if queue is not None:
+                    queue.put_nowait(record)
+            try:
+                await asyncio.wait_for(self._stop.wait(), timeout=2)
+            except TimeoutError:
+                continue
+
+    async def _fetch_events(self) -> list[Any]:
+        paths = []
+        if self._event_path:
+            paths.append(self._event_path)
+        if self.server_id:
+            paths.extend(path.format(server=self.server_id) for path in _EVENT_PATHS)
+        paths.append("/api/getEvents")
+        for path in paths:
+            payload = await self._get_json(path)
+            if payload is None:
+                continue
+            self._event_path = path.split("?", 1)[0]
+            if isinstance(payload, list):
+                return payload
+            if isinstance(payload, dict):
+                for key in ("events", "reply", "items"):
+                    if isinstance(payload.get(key), list):
+                        return payload[key]
+        return []
+
+    async def _get_json(self, path: str) -> Any:
+        await self.open()
+        assert self._session is not None
+        try:
+            async with self._session.get(
+                f"{self.base}{path}", headers=self._headers()
+            ) as response:
+                if response.status >= 400:
+                    return None
+                return await response.json(content_type=None)
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+            return None
+
+    def _headers(self) -> dict[str, str]:
+        headers = {"Accept": "application/json"}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        return headers
+
+    def _ssl(self) -> ssl.SSLContext | bool:
+        if not self.use_ssl:
+            return False
+        if self.verify_ssl:
+            return True
+        context = ssl.create_default_context()
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        return context
+
+
+def _text(value: Any) -> str | None:
+    if value in (None, ""):
+        return None
+    return str(value)

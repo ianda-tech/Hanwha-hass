@@ -24,25 +24,40 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Create diagnostic sensors."""
-    entities: list[SensorEntity] = [
-        HanwhaEventStreamSensor(entry),
-        HanwhaLastEventSensor(entry),
-    ]
-    if entry.options.get(OPT_DIAGNOSTICS, True):
+    entities: list[SensorEntity] = []
+    for binding in entry.runtime_data.cameras:
         entities.extend(
             [
-                HanwhaTextSensor(entry, "model", lambda data: data.device.model),
-                HanwhaTextSensor(
-                    entry, "firmware", lambda data: data.device.firmware_version
-                ),
-                HanwhaTextSensor(
-                    entry, "cgi_version", lambda data: data.device.cgi_version
-                ),
-                HanwhaTextSensor(
-                    entry, "opensdk_version", lambda data: data.device.opensdk_version
-                ),
+                HanwhaEventStreamSensor(entry, binding),
+                HanwhaLastEventSensor(entry, binding),
             ]
         )
+        if entry.options.get(OPT_DIAGNOSTICS, True):
+            entities.extend(
+                [
+                    HanwhaTextSensor(
+                        entry, "model", lambda data: data.device.model, binding=binding
+                    ),
+                    HanwhaTextSensor(
+                        entry,
+                        "firmware",
+                        lambda data: data.device.firmware_version,
+                        binding=binding,
+                    ),
+                    HanwhaTextSensor(
+                        entry,
+                        "cgi_version",
+                        lambda data: data.device.cgi_version,
+                        binding=binding,
+                    ),
+                    HanwhaTextSensor(
+                        entry,
+                        "opensdk_version",
+                        lambda data: data.device.opensdk_version,
+                        binding=binding,
+                    ),
+                ]
+            )
     async_add_entities(entities)
 
 
@@ -52,11 +67,12 @@ class _HanwhaSensor(CoordinatorEntity[HanwhaCoordinator], SensorEntity):
     _attr_has_entity_name = True
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
-    def __init__(self, entry: HanwhaConfigEntry, key: str) -> None:
-        coordinator = entry.runtime_data.coordinator
+    def __init__(self, entry: HanwhaConfigEntry, key: str, binding=None) -> None:
+        runtime = binding or entry.runtime_data
+        coordinator = runtime.coordinator
         super().__init__(coordinator)
         self._entry = entry
-        self._listener = entry.runtime_data.listener
+        self._listener = runtime.listener
         snapshot = coordinator.data
         identifier = snapshot.device.unique_id or entry.unique_id or entry.entry_id
         self._attr_translation_key = key
@@ -76,8 +92,8 @@ class _HanwhaSensor(CoordinatorEntity[HanwhaCoordinator], SensorEntity):
 class HanwhaTextSensor(_HanwhaSensor):
     """A string copied from device info."""
 
-    def __init__(self, entry: HanwhaConfigEntry, key: str, reader) -> None:
-        super().__init__(entry, key)
+    def __init__(self, entry: HanwhaConfigEntry, key: str, reader, binding=None) -> None:
+        super().__init__(entry, key, binding)
         self._reader = reader
 
     @property
@@ -94,8 +110,8 @@ class HanwhaEventStreamSensor(_HanwhaSensor):
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = _STREAM_OPTIONS
 
-    def __init__(self, entry: HanwhaConfigEntry) -> None:
-        super().__init__(entry, "event_stream")
+    def __init__(self, entry: HanwhaConfigEntry, binding=None) -> None:
+        super().__init__(entry, "event_stream", binding)
 
     @property
     def native_value(self) -> str:
@@ -112,8 +128,8 @@ class HanwhaLastEventSensor(_HanwhaSensor):
 
     _attr_device_class = SensorDeviceClass.TIMESTAMP
 
-    def __init__(self, entry: HanwhaConfigEntry) -> None:
-        super().__init__(entry, "last_event")
+    def __init__(self, entry: HanwhaConfigEntry, binding=None) -> None:
+        super().__init__(entry, "last_event", binding)
 
     @property
     def native_value(self) -> datetime | None:

@@ -2,7 +2,7 @@
 
 A [HACS](https://hacs.xyz/) custom integration for Hanwha Vision (Wisenet) cameras and NVRs. It speaks [SUNAPI](https://step.hanwhavision.com/) (`/stw-cgi`) over HTTP with Digest authentication. The domain is `hanwha_vision`.
 
-This build is **read-only**. It does not change image settings, event rules, passwords, PTZ, or alarm outputs. A wrong password is sent through the Digest handshake once. **HTTP 490 (account blocked) stops every further sign-in attempt** and asks Home Assistant to reauthenticate. The integration will not keep trying.
+A direct camera speaks SUNAPI. A Wisenet Wave server can be added instead, and each camera it lists becomes a device. Image and stream changes stay behind **Allow configuration changes**. A wrong password is sent through the Digest handshake once. **HTTP 490 (account blocked) stops every further sign-in attempt** and asks Home Assistant to reauthenticate. The integration will not keep trying.
 
 The SUNAPI client lives in this repository at `custom_components/hanwha_vision/hanwha_sunapi` so a HACS install does not need a separate package. It is not a copy of any other SUNAPI project.
 
@@ -41,6 +41,14 @@ On the XNO-A9084R the WiseAI name is `OpenSDK.<App>.<AppEvent>` (seen as `OpenSD
 | Mask | `OpenSDK.WiseAI.MaskDetection`. The sensor is disabled until enabled | |
 
 The first time a rule is seen, an extra binary sensor is added, named like `Line crossing FrontYard`, using `RuleName` and `RuleIndex`. The aggregate sensor stays as well. WiseAI rule ids are stored as `AppEvent:RuleIndex` (for example `LineCrossing:4`) so a WiseAI motion area does not share state with native `MotionDetection` ROI 1. Names that still do not match are published on `hanwha_vision_event`.
+
+## Wisenet Wave
+
+Choose **Wisenet Wave server** in the setup form. The host is the Wave server, usually HTTPS port **7001**. The integration signs in, lists every camera, and creates a Home Assistant device for each one.
+
+Video is the server's RTSP stream (`rtsp://<wave>:7001/<camera id>`), so playback goes through Wave. When a camera URL is reachable and a SUNAPI account is available (the credentials Wave stored, or the optional camera username and password), that camera gets the same event sensors and the same two-way image and stream controls as a camera added directly. If the camera is not reachable from Home Assistant, motion and analytics come from the Wave event log instead, and two-way settings are limited to the advanced parameters Wave itself returns.
+
+## Other integrations
 
 The integration can sit next to UniFi Protect and Home Assistant's ONVIF integration. It does not replace either of them.
 
@@ -91,7 +99,7 @@ The script exits with code 2 on HTTP 490 and does not try again. It never sends 
 
 ## Configuration changes
 
-Version 0.2.4 can change image and stream settings when **Allow configuration changes** is on. A codec change can take a few seconds to show up, so the integration keeps reading the setting back for up to 10 seconds before reporting that the camera rejected it. New installs leave it off. Turn it on under the integration options. Ranges come from `attributes.cgi` when the camera describes them. If that document has no ranges, the integration uses a built-in WiseNet X/P list (day/night, sharpness 1–32, WDR, and profile frame rate, bitrate and the resolutions the profile view already lists) and diagnostics mark `capability_source` as `fallback`. The diagnostics download also includes the attributes response (first 60 KB, no credentials) and the camera, image and profile view key names.
+Version 0.3.0 can change image and stream settings when **Allow configuration changes** is on. A Wisenet Wave server uses the same option for two-way settings on each camera it can reach. A codec change can take a few seconds to show up, so the integration keeps reading the setting back for up to 10 seconds before reporting that the camera rejected it. New installs leave it off. Turn it on under the integration options. Ranges come from `attributes.cgi` when the camera describes them. If that document has no ranges, the integration uses a built-in WiseNet X/P list (day/night, sharpness 1–32, WDR, and profile frame rate, bitrate and the resolutions the profile view already lists) and diagnostics mark `capability_source` as `fallback`. The diagnostics download also includes the attributes response (first 60 KB, no credentials) and the camera, image and profile view key names.
 
 Person, face, plate and vehicle detections turn off about 10 seconds after the last report. The camera often sends only `state: true` for those. The delay is **Detection auto-off** in the options (0 keeps the last report). A reconnect does not restore a stale detection from the camera's stored snapshot. Motion, line crossing and intrusion still follow the clear the camera sends. The generic sensors are named `Any person` and so on, next to the per-rule sensor.
 

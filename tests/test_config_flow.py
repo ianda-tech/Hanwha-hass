@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -12,8 +13,10 @@ from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.hanwha_vision.const import (
+    CONF_CONNECTION,
     CONF_MAC,
     CONF_USE_SSL,
+    CONNECTION_WAVE,
     DOMAIN,
     OPT_DIAGNOSTICS,
     OPT_SUB_STREAM,
@@ -40,6 +43,72 @@ def _user_input(**overrides):
     }
     data.update(overrides)
     return data
+
+
+async def test_wave_flow_creates_one_server_entry(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    """A Wave login that lists cameras creates one server entry."""
+
+    class _Server:
+        def __init__(self, *args, **kwargs) -> None:
+            return None
+
+        async def login(self) -> str:
+            return "srv-1"
+
+        async def cameras(self):
+            from custom_components.hanwha_vision.hanwha_wave.client import WaveDevice
+
+            return [
+                WaveDevice(
+                    "cam-1",
+                    "Driveway",
+                    "http://192.0.2.20",
+                    None,
+                    "XNO-A9084R",
+                    "Hanwha",
+                    "srv-1",
+                    None,
+                    None,
+                    None,
+                )
+            ]
+
+        async def close(self) -> None:
+            return None
+
+        async def advanced(self, device_id: str):
+            return None
+
+        def start_events(self, hass) -> None:
+            return None
+
+        async def iter_device_events(self, device_id: str):
+            await asyncio.Event().wait()
+            yield None
+
+    monkeypatch.setattr(
+        "custom_components.hanwha_vision.config_flow.WaveServer", _Server
+    )
+    monkeypatch.setattr("custom_components.hanwha_vision.WaveServer", _Server)
+
+    async def _no_sunapi(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr("custom_components.hanwha_vision.open_sunapi", _no_sunapi)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "user"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {**_user_input(port=7001, use_ssl=True), CONF_CONNECTION: CONNECTION_WAVE},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Wisenet Wave"
+    assert result["result"].unique_id == "wave:srv-1"
+    assert result["data"][CONF_CONNECTION] == CONNECTION_WAVE
+    await hass.async_block_till_done()
 
 
 async def test_user_flow_creates_entry(hass: HomeAssistant, monkeypatch) -> None:

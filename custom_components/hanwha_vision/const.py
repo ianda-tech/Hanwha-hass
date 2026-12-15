@@ -12,6 +12,9 @@ MANUFACTURER: Final = "Hanwha Vision"
 
 CONF_USE_SSL: Final = "use_ssl"
 CONF_MAC: Final = "mac"
+CONF_CONNECTION: Final = "connection"
+CONNECTION_SUNAPI: Final = "sunapi"
+CONNECTION_WAVE: Final = "wave"
 
 OPT_SUB_STREAM: Final = "enable_sub_stream"
 OPT_DIAGNOSTICS: Final = "enable_diagnostic_sensors"
@@ -20,6 +23,7 @@ OPT_AI_AUTO_OFF: Final = "ai_auto_off_seconds"
 DEFAULT_AI_AUTO_OFF: Final = 10
 
 DEFAULT_PORT: Final = 80
+DEFAULT_WAVE_PORT: Final = 7001
 UPDATE_INTERVAL: Final = timedelta(minutes=12)
 
 EVENT_HANWHA_VISION: Final = "hanwha_vision_event"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from homeassistant.helpers.device_registry import (
     CONNECTION_NETWORK_MAC,
@@ -30,11 +31,12 @@ class HanwhaEntity(Entity):
         *,
         channel: int | None,
         channel_device: bool,
+        binding: Any | None = None,
     ) -> None:
-        """Attach the entity to the config entry's device."""
+        """Attach the entity to one camera."""
         self._entry = entry
         self._channel = channel
-        runtime = entry.runtime_data
+        runtime = binding or entry.runtime_data
         self._coordinator = runtime.coordinator
         self._listener = runtime.listener
         self._client = runtime.client

@@ -2,14 +2,17 @@
   "config": {
     "step": {
       "user": {
-        "description": "Use a dedicated User account. A wrong password is tried once; HTTP 490 stops all further sign-in attempts.",
+        "description": "Use a dedicated User account. A wrong password is tried once; HTTP 490 stops all further sign-in attempts. For Wisenet Wave, choose that connection and use port 7001.",
         "data": {
           "host": "Host",
           "port": "Port",
           "username": "Username",
           "password": "Password",
           "use_ssl": "Use HTTPS",
-          "verify_ssl": "Verify SSL certificate"
+          "verify_ssl": "Verify SSL certificate",
+          "connection": "Connection",
+          "camera_username": "Camera username",
+          "camera_password": "Camera password"
         },
         "data_description": {
           "host": "IP address or hostname of the camera or NVR.",
@@ -17,7 +20,10 @@
           "username": "SUNAPI user. A User-level account is enough for this read-only integration.",
           "password": "Password for that account. It is stored in the Home Assistant config entry.",
           "use_ssl": "Connect with HTTPS instead of HTTP.",
-          "verify_ssl": "Reject self-signed certificates. Turn this off only for a camera you trust."
+          "verify_ssl": "Reject self-signed certificates. Turn this off only for a camera or Wave server you trust.",
+          "connection": "Camera or NVR uses SUNAPI on port 80. Wisenet Wave is the VMS, usually HTTPS port 7001.",
+          "camera_username": "Only for Wave. SUNAPI user for two-way image settings and the full event stream, when it differs from the Wave login.",
+          "camera_password": "Password for that SUNAPI user. Leave blank to use the credentials Wave stored for the camera."
         }
       },
       "reauth_confirm": {
@@ -57,7 +63,8 @@
       "invalid_auth": "The username or password was rejected. It will not be retried until you submit again.",
       "account_locked": "The camera blocked this account (HTTP 490). Wait for the lockout to clear, then submit once. The integration will not retry.",
       "unknown": "Unexpected response from the camera.",
-      "no_identifier": "The camera did not return a serial number or MAC address."
+      "no_identifier": "The camera did not return a serial number or MAC address.",
+      "no_cameras": "Wisenet Wave did not list any cameras."
     },
     "abort": {
       "already_configured": "This camera is already configured.",

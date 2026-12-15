@@ -182,7 +182,7 @@ class HanwhaEventListener:
             stored = event
             if (
                 not trigger
-                and event.kind in TRANSIENT_KINDS
+                and (event.kind in TRANSIENT_KINDS or event.pulse)
                 and event.state is True
             ):
                 stored = replace(event, state=False)
@@ -262,7 +262,7 @@ class HanwhaEventListener:
         key = (event.channel, event.kind, event.rule_id)
         self._states[key] = event.state
         self._events[key] = event
-        if event.kind not in TRANSIENT_KINDS:
+        if event.kind not in TRANSIENT_KINDS and not event.pulse:
             return
         if event.state and arm:
             self._arm_auto_off(key)
@@ -272,7 +272,9 @@ class HanwhaEventListener:
     def _drop_transient(self) -> None:
         """Clear pulse detections left on by a previous session."""
         for key in list(self._states):
-            if key[1] in TRANSIENT_KINDS and self._states[key]:
+            remembered = self._events.get(key)
+            pulse = remembered is not None and remembered.pulse
+            if (key[1] in TRANSIENT_KINDS or pulse) and self._states[key]:
                 self._states[key] = False
                 self._cancel_auto_off(key)
 

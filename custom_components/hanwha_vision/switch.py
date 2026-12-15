@@ -21,8 +21,9 @@ async def async_setup_entry(
     if not entry.options.get(OPT_ALLOW_CONFIG, False):
         return
     async_add_entities(
-        HanwhaSwitch(entry, control)
-        for control in prepare_controls(entry.runtime_data.coordinator.data)
+        HanwhaSwitch(entry, control, binding)
+        for binding in entry.runtime_data.cameras
+        for control in prepare_controls(binding.coordinator.data)
         if control.kind == "switch"
     )
 

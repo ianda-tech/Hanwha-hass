@@ -49,12 +49,17 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Create one analytics event entity per channel."""
-    snapshot = entry.runtime_data.coordinator.data
-    channel_device = snapshot.device.is_nvr
-    async_add_entities(
-        HanwhaAnalyticsEvent(entry, channel=channel, channel_device=channel_device)
-        for channel in snapshot.channels
-    )
+    entities = []
+    for binding in entry.runtime_data.cameras:
+        snapshot = binding.coordinator.data
+        channel_device = snapshot.device.is_nvr
+        entities.extend(
+            HanwhaAnalyticsEvent(
+                entry, channel=channel, channel_device=channel_device, binding=binding
+            )
+            for channel in snapshot.channels
+        )
+    async_add_entities(entities)
 
 
 class HanwhaAnalyticsEvent(HanwhaEntity, EventEntity):
@@ -73,9 +78,12 @@ class HanwhaAnalyticsEvent(HanwhaEntity, EventEntity):
         *,
         channel: int,
         channel_device: bool,
+        binding=None,
     ) -> None:
         """Create the analytics event entity."""
-        super().__init__(entry, channel=channel, channel_device=channel_device)
+        super().__init__(
+            entry, channel=channel, channel_device=channel_device, binding=binding
+        )
         self._attr_unique_id = f"{self._identifier}_ch{channel}_analytics"
 
     @property
