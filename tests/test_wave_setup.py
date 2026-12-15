@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
+from homeassistant.components.camera import async_get_stream_source
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.hanwha_vision.const import CONF_CONNECTION, CONNECTION_WAVE, DOMAIN
+from custom_components.hanwha_vision.entity import build_device_info
 from custom_components.hanwha_vision.hanwha_sunapi.models import VideoProfile
-from custom_components.hanwha_vision.hanwha_wave.client import WaveDevice
+from custom_components.hanwha_vision.hanwha_wave.client import WaveDevice, WaveServer
 
 from .common import load_snapshot
 from .test_config_flow import _user_input
@@ -55,6 +59,18 @@ def _devices() -> list[WaveDevice]:
             shared,
             "E4:30:22:00:00:0D",
             "XNF-A9014R",
+            "Hanwha",
+            "srv-1",
+            None,
+            None,
+            None,
+        ),
+        WaveDevice(
+            "cam-rtsp",
+            "Gate RTSP",
+            "rtsp://192.0.2.50:554/0/profile4/media.smp",
+            "E4:30:22:00:00:50",
+            "XNO-A9084R",
             "Hanwha",
             "srv-1",
             None,
@@ -173,9 +189,25 @@ async def test_wave_names_survive_reload_without_new_entities(
         "6. Alfresco MASKED",
         "6. Alfressco",
         "DARSO-KSDE-WAVE",
+        "Gate RTSP",
     ]
-
+    by_name = {
+        device.name: device
+        for device in dr.async_entries_for_config_entry(dev_reg, entry.entry_id)
+    }
+    assert by_name["Gate RTSP"].configuration_url == "http://192.0.2.50:80"
+    assert by_name["3. Front Gate - Inside"].configuration_url == "http://192.0.2.199"
+    assert by_name["DARSO-KSDE-WAVE"].configuration_url == "https://192.0.2.5:7001"
     registry = er.async_get(hass)
+    main = registry.async_get_entity_id("camera", DOMAIN, "cam-rtsp_ch0_main")
+    assert main is not None
+    assert hass.states.get(main) is not None
+    source = await async_get_stream_source(hass, main)
+    assert source is not None
+    assert source.startswith("rtsp://")
+    assert "192.0.2.5:7001/cam-rtsp" in source
+    assert "profile4" not in source
+
     unique_ids = [
         entity.unique_id
         for entity in er.async_entries_for_config_entry(registry, entry.entry_id)
@@ -196,3 +228,50 @@ async def test_wave_names_survive_reload_without_new_entities(
         if entity.unique_id
     )
     assert after == before
+
+
+def test_device_info_drops_a_stream_url() -> None:
+    """A stream address never reaches DeviceInfo, for Wave or a direct camera."""
+    from .common import load_snapshot
+
+    snapshot = replace(
+        load_snapshot(),
+        configuration_url="rtsp://192.0.2.50/0/profile4/media.smp",
+    )
+    entry = SimpleNamespace(
+        data={"host": "192.0.2.5", "port": 7001, "use_ssl": True},
+    )
+    info = build_device_info(snapshot, entry, channel=0, channel_device=False)
+    assert info["configuration_url"] == "https://192.0.2.5:7001"
+
+    direct = replace(load_snapshot(), configuration_url=None)
+    sunapi = SimpleNamespace(
+        data={"host": "192.0.2.10", "port": 80, "use_ssl": False},
+    )
+    direct_info = build_device_info(direct, sunapi, channel=0, channel_device=False)
+    assert direct_info["configuration_url"] == "http://192.0.2.10:80"
+
+    broken = SimpleNamespace(data={"host": "", "port": 80, "use_ssl": False})
+    broken_info = build_device_info(snapshot, broken, channel=0, channel_device=False)
+    assert broken_info["configuration_url"] is None
+
+
+async def test_wave_event_poll_does_not_block_startup(hass: HomeAssistant) -> None:
+    """The event poll keeps running without holding Home Assistant startup."""
+    server = WaveServer("192.0.2.5", port=7001, username="wave", password="secret")
+
+    async def _poll() -> None:
+        await asyncio.Event().wait()
+
+    server._poll_events = _poll  # type: ignore[method-assign]
+    server.start_events(hass)
+    task = server._task
+    try:
+        await asyncio.wait_for(hass.async_block_till_done(), timeout=2)
+        assert task is not None
+        assert not task.done()
+    finally:
+        await server.close()
+        if task is not None:
+            with suppress(asyncio.CancelledError):
+                await task

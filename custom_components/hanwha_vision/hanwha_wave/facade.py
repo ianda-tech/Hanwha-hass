@@ -7,7 +7,7 @@ import re
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 
 from ..hanwha_sunapi.client import SunapiClient
 from ..hanwha_sunapi.errors import (
@@ -156,7 +156,7 @@ class WaveCameraClient:
         device = snapshot.device
         model = usable_model(self.device.model, device.model)
         name = camera_name(self.device.name, model, device.device_name)
-        url = _camera_url(self.device)
+        url = _camera_url(self.device, self.wave)
         profiles = snapshot.profiles
         rules = list(snapshot.rules)
         seen = {(rule.channel, rule.kind, rule.rule_id) for rule in rules}
@@ -364,13 +364,42 @@ def _rule_on_channel_zero(rule: AnalyticsRule) -> AnalyticsRule:
     return replace(rule, channel=0, rule_id=f"ch{rule.channel}:{rule.rule_id}")
 
 
-def _camera_url(device: WaveDevice) -> str | None:
-    if device.url and "://" in device.url:
+def _camera_url(device: WaveDevice, wave: WaveServer | None = None) -> str | None:
+    """Return an http(s) web page for the camera.
+
+    Wave often stores the RTSP stream in the device URL. Home Assistant
+    rejects that as a device link. The stream stays on the snapshot.
+    """
+    parsed = urlparse(device.url) if device.url else None
+    if parsed is not None and parsed.scheme in {"http", "https"} and parsed.hostname:
+        if parsed.username or parsed.password:
+            return _without_credentials(parsed)
         return device.url
-    if not device.host:
+    host = parsed.hostname if parsed is not None else None
+    if not host:
         return None
-    scheme = "https" if device.use_ssl else "http"
-    return f"{scheme}://{device.host}:{device.port}"
+    wave_host = getattr(wave, "host", None) if wave is not None else None
+    if wave_host and host == wave_host:
+        return None
+    return f"http://{host}:80"
+
+
+def _without_credentials(parsed) -> str:
+    """Drop a user and password. The device page must not publish them."""
+    host = parsed.hostname or ""
+    if ":" in host:
+        host = f"[{host}]"
+    netloc = host if parsed.port is None else f"{host}:{parsed.port}"
+    return urlunparse(
+        (
+            parsed.scheme,
+            netloc,
+            parsed.path,
+            parsed.params,
+            parsed.query,
+            parsed.fragment,
+        )
+    )
 
 
 def camera_host_from_url(url: str | None) -> str | None:

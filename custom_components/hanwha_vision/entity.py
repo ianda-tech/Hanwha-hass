@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from typing import Any
+from urllib.parse import urlparse
 
 from homeassistant.helpers.device_registry import (
     CONNECTION_NETWORK_MAC,
@@ -85,6 +86,9 @@ def build_device_info(
     if mac:
         connections.add((CONNECTION_NETWORK_MAC, mac))
     via = (DOMAIN, snapshot.via_registry_id) if snapshot.via_registry_id else None
+    configuration_url = _http_configuration_url(snapshot.configuration_url)
+    if configuration_url is None:
+        configuration_url = _http_configuration_url(f"{scheme}://{host}:{port}")
     return DeviceInfo(
         identifiers={(DOMAIN, parent)},
         connections=connections,
@@ -92,6 +96,7 @@ def build_device_info(
         model=device.model,
         sw_version=device.firmware_version,
         name=name,
+        configuration_url=configuration_url,
         via_device=via,
     )
 
@@ -110,6 +115,19 @@ def _set_proxy_configuration_url(hass, device_id: str) -> None:
     device = dev_reg.async_get_device(identifiers={(DOMAIN, device_id)})
     if device is not None and device.configuration_url != url:
         dev_reg.async_update_device(device.id, configuration_url=url)
+def _http_configuration_url(value: str | None) -> str | None:
+    """Keep a device link only when Home Assistant will accept it.
+
+    The device registry allows http and https URLs that have a host. An
+    RTSP stream, or a URL with no host, raises ValueError while the entity
+    id is still unset and the entity is never added.
+    """
+    if not value:
+        return None
+    parsed = urlparse(value)
+    if parsed.scheme in {"http", "https"} and parsed.hostname:
+        return value
+    return None
 
 
 def _identifier(snapshot: DeviceSnapshot, entry: HanwhaConfigEntry) -> str:
