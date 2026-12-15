@@ -5,12 +5,14 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
+from homeassistant.const import UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import OPT_DIAGNOSTICS
+from .hanwha_sunapi.parse import wiseai_install_state
 from .coordinator import HanwhaCoordinator
 from .entity import _identifier, build_device_info
 from .recordings import media_uri
@@ -31,8 +33,11 @@ async def async_setup_entry(
             [
                 HanwhaEventStreamSensor(entry, binding),
                 HanwhaLastEventSensor(entry, binding),
+                HanwhaClockDriftSensor(entry, binding),
             ]
         )
+        if _has_sunapi(binding.client) or binding.coordinator.data.wiseai:
+            entities.append(HanwhaWiseAiStatusSensor(entry, binding))
         if entry.options.get(OPT_DIAGNOSTICS, True):
             entities.extend(
                 [
@@ -60,6 +65,13 @@ async def async_setup_entry(
                 ]
             )
     async_add_entities(entities)
+
+
+def _has_sunapi(client) -> bool:
+    if hasattr(client, "set_clock"):
+        return True
+    inner = getattr(client, "sunapi", None)
+    return inner is not None and hasattr(inner, "set_clock")
 
 
 class _HanwhaSensor(CoordinatorEntity[HanwhaCoordinator], SensorEntity):
@@ -122,6 +134,39 @@ class HanwhaEventStreamSensor(_HanwhaSensor):
         if self._listener.connected:
             return "connected"
         return "disconnected"
+
+
+class HanwhaClockDriftSensor(_HanwhaSensor):
+    """How far the camera clock is from Home Assistant, in seconds."""
+
+    _attr_device_class = SensorDeviceClass.DURATION
+    _attr_native_unit_of_measurement = UnitOfTime.SECONDS
+    _attr_suggested_display_precision = 0
+
+    def __init__(self, entry: HanwhaConfigEntry, binding=None) -> None:
+        super().__init__(entry, "clock_drift", binding)
+
+    @property
+    def native_value(self) -> float | None:
+        drift = self._listener.clock_drift
+        if drift is None:
+            return None
+        return abs(drift.total_seconds())
+
+
+class HanwhaWiseAiStatusSensor(_HanwhaSensor):
+    """Whether WiseAI is a running app, stopped, missing, or built in."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["running", "stopped", "not_installed", "built_in"]
+
+    def __init__(self, entry: HanwhaConfigEntry, binding=None) -> None:
+        super().__init__(entry, "wiseai", binding)
+
+    @property
+    def native_value(self) -> str:
+        data = self.coordinator.data
+        return wiseai_install_state(data.device.model, data.wiseai)
 
 
 class HanwhaLastEventSensor(_HanwhaSensor):

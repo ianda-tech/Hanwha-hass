@@ -12,9 +12,11 @@ from datetime import datetime
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 
-from .const import DEFAULT_AI_AUTO_OFF, EVENT_HANWHA_VISION, OPT_AI_AUTO_OFF
+from .clock import assess_clock
+from .const import DEFAULT_AI_AUTO_OFF, DOMAIN, EVENT_HANWHA_VISION, OPT_AI_AUTO_OFF
 from .hanwha_sunapi.client import SunapiClient
 from .hanwha_sunapi.errors import SunapiAccountLocked, SunapiAuthError, SunapiError
 from .hanwha_sunapi.events import TRANSIENT_KINDS
@@ -49,6 +51,9 @@ class HanwhaEventListener:
         self.auth_failure: str | None = None
         self.last_event_at: datetime | None = None
         self.last_event_name: str | None = None
+        self.device_event_at: datetime | None = None
+        self.clock_drift = None
+        self.clock_out_of_sync = False
         self._states: dict[tuple[Any, ...], bool] = {}
         self._events: dict[tuple[Any, ...], HanwhaEvent] = {}
         self._listeners: list[Callable[[], None]] = []
@@ -256,7 +261,13 @@ class HanwhaEventListener:
             if label and label not in self._unknown:
                 self._unknown.append(label)
         self.last_event_name = event.event_name
-        self.last_event_at = event.occurred_at or dt_util.utcnow()
+        received = dt_util.now()
+        corrected, drift, wrong = assess_clock(event.occurred_at, received)
+        self.device_event_at = event.occurred_at
+        self.clock_drift = drift
+        self.clock_out_of_sync = wrong
+        self.last_event_at = corrected
+        self._clock_issue(wrong)
         if event.state is None:
             return
         key = (event.channel, event.kind, event.rule_id)
@@ -268,6 +279,26 @@ class HanwhaEventListener:
             self._arm_auto_off(key)
         else:
             self._cancel_auto_off(key)
+
+    def _clock_issue(self, wrong: bool) -> None:
+        snapshot = self._coordinator.data
+        if snapshot is None:
+            return
+        name = snapshot.device.device_name or snapshot.device.model or "Camera"
+        issue_id = f"clock_{self.entry.entry_id}_{getattr(snapshot, 'registry_id', None) or name}"
+        if not wrong:
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+            return
+        shown = self.device_event_at.isoformat() if self.device_event_at else "unset"
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            issue_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="clock_out_of_sync",
+            translation_placeholders={"name": name, "device_time": shown},
+        )
 
     def _drop_transient(self) -> None:
         """Clear pulse detections left on by a previous session."""

@@ -141,15 +141,7 @@ def _explicit_off(record: dict[str, Any], params: dict[str, Any]) -> bool:
 
 
 def _time(record: dict[str, Any]) -> datetime | None:
+    from ..hanwha_sunapi.timeparse import parse_event_time
+
     raw = record.get("eventTimestampUsec") or record.get("timestamp") or record.get("eventTimestamp")
-    if raw in (None, ""):
-        return None
-    try:
-        number = float(raw)
-    except (TypeError, ValueError):
-        return None
-    if number > 10_000_000_000_000:
-        number = number / 1_000_000
-    elif number > 10_000_000_000:
-        number = number / 1000
-    return datetime.fromtimestamp(number, tz=timezone.utc)
+    return parse_event_time(raw)

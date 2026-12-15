@@ -75,7 +75,34 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         _LOGGER.info("Saved a Hanwha Vision clip to the media folder")
         _LOGGER.debug("Clip path %s", path)
 
+    async def _sync_time(call) -> None:
+        from homeassistant.helpers import entity_registry as er
+
+        from .button import sync_camera_clock
+
+        entity = er.async_get(hass).async_get(call.data["entity_id"])
+        if entity is None or not entity.config_entry_id:
+            raise HomeAssistantError("Choose a Hanwha Vision camera.")
+        entry = hass.config_entries.async_get_entry(entity.config_entry_id)
+        runtime = getattr(entry, "runtime_data", None)
+        if runtime is None:
+            raise HomeAssistantError("That camera is not connected.")
+        unique = entity.unique_id or ""
+        for binding in runtime.cameras:
+            from .entity import _identifier
+
+            ident = _identifier(binding.coordinator.data, entry)
+            if unique.startswith(ident):
+                await sync_camera_clock(
+                    hass, binding.client, call.data.get("ntp_server") or None
+                )
+                binding.listener.clock_out_of_sync = False
+                binding.listener._clock_issue(False)
+                return
+        raise HomeAssistantError("That entity is not a Hanwha Vision camera.")
+
     hass.services.async_register(DOMAIN, "export_clip", _export)
+    hass.services.async_register(DOMAIN, "sync_time", _sync_time)
     return True
 
 

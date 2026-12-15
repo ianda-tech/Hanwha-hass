@@ -123,7 +123,9 @@ def test_rules_alarms_wiseai_and_attributes() -> None:
     assert outputs == []
     assert more_inputs == []
     wiseai = wiseai_from_flat(flatten(_json("opensdk_apps.json")))
-    assert wiseai == {"status": "Running", "version": "1.42.00"}
+    assert wiseai["status"] == "Running"
+    assert wiseai["version"] == "1.42.00"
+    assert wiseai["status_kind"] == "running"
     types = object_types_from_flat(flatten(_json("eventsources_objectdetection.json")))
     assert types == ["Person", "Vehicle", "Face", "LicensePlate"]
     flags = attribute_flags_from_xml((FIXTURES / "attributes.xml").read_text())

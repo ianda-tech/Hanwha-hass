@@ -535,16 +535,31 @@ def alarms_from_flat(flat: dict[str, str]) -> tuple[list[int], list[int]]:
     return sorted(inputs), sorted(outputs)
 
 
+_AI_APP_NAMES = {"wiseai", "wiseaiapp", "aianalytics", "wisenetai"}
+_AI_MODEL = re.compile(
+    r"^(?:XNO|XNF|XND|XNV|XNB|PNM|PND|PNV|TNO|TNF)-A\d",
+    re.IGNORECASE,
+)
+_RUNNING = {"running", "active", "started", "start", "1", "true", "on"}
+
+
 def wiseai_from_flat(flat: dict[str, str]) -> dict[str, str] | None:
-    """Return WiseAI app status and version when present."""
+    """Return a WiseAI Open SDK app when the camera lists one.
+
+    Names seen in the field are WiseAI, WiseAIApp and AI_Analytics.
+    The Open SDK version in device info is the platform, not this app.
+    """
     status: str | None = None
     version: str | None = None
+    app_id: str | None = None
     app_prefixes: list[str] = []
     for key, value in flat.items():
         leaf = key.rsplit(".", 1)[-1].lower()
         lowered = key.lower()
-        if leaf in {"appid", "appname"} and value.strip().lower() == "wiseai":
+        compact = re.sub(r"[^a-z0-9]", "", value.strip().lower())
+        if leaf in {"appid", "appname"} and compact in _AI_APP_NAMES:
             app_prefixes.append(key.rsplit(".", 1)[0])
+            app_id = app_id or value.strip()
         if "wiseai" in lowered and leaf == "status" and value.strip():
             status = value.strip()
         if "wiseai" in lowered and "version" in leaf and value.strip():
@@ -552,14 +567,35 @@ def wiseai_from_flat(flat: dict[str, str]) -> dict[str, str] | None:
     for prefix in app_prefixes:
         status = status or _prefixed(flat, prefix, "Status")
         version = version or _prefixed(flat, prefix, "Version")
-    if not status and not version:
+        app_id = app_id or _prefixed(flat, prefix, "AppID")
+    if not status and not version and not app_id:
         return None
-    found: dict[str, str] = {}
+    found: dict[str, str] = {"installed": "true"}
     if status:
         found["status"] = status
+        found["status_kind"] = (
+            "running" if status.strip().lower() in _RUNNING else "stopped"
+        )
+    else:
+        found["status_kind"] = "stopped"
     if version:
         found["version"] = version
+    if app_id:
+        found["app_id"] = app_id
     return found
+
+
+def wiseai_install_state(model: str | None, wiseai: dict[str, str] | None) -> str:
+    """Running, stopped, not_installed, or built_in.
+
+    X series AI models such as the XNF-A9014R ship WiseAI in the firmware.
+    An Open SDK app with the same name is a package that can be stopped.
+    """
+    if wiseai and wiseai.get("installed") == "true":
+        return "running" if wiseai.get("status_kind") == "running" else "stopped"
+    if model and _AI_MODEL.match(model):
+        return "built_in"
+    return "not_installed"
 
 
 def object_types_from_flat(flat: dict[str, str]) -> list[str]:

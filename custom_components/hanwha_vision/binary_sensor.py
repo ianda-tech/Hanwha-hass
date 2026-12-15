@@ -211,6 +211,7 @@ async def _setup_camera(hass, entry, binding, async_add_entities):
         )
     if snapshot.wiseai is not None:
         entities.append(HanwhaWiseAiBinarySensor(entry, binding=binding))
+    entities.append(HanwhaClockBinarySensor(entry, binding=binding))
     known_rules = set(holders)
     remembered = await _load_rules(hass, entry, _identifier(snapshot, entry))
     for record in remembered:
@@ -581,10 +582,13 @@ _AI_AGGREGATE_KINDS = TRANSIENT_KINDS | ONE_SHOT_KINDS | frozenset(
 
 
 class HanwhaWiseAiBinarySensor(HanwhaEntity, BinarySensorEntity):
-    """On while any WiseAI detection sensor is on."""
+    """On while any WiseAI detection sensor is on.
 
-    _attr_translation_key = "wiseai"
-    _attr_device_class = BinarySensorDeviceClass.RUNNING
+    This is not the app status. A running device class made a quiet scene
+    read as Not running while WiseAI was still sending events.
+    """
+
+    _attr_translation_key = "wiseai_detection"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(self, entry: HanwhaConfigEntry, binding=None) -> None:
@@ -612,3 +616,23 @@ class HanwhaWiseAiBinarySensor(HanwhaEntity, BinarySensorEntity):
     @callback
     def _handle_update(self) -> None:
         self.async_write_ha_state()
+
+
+class HanwhaClockBinarySensor(HanwhaEntity, BinarySensorEntity):
+    """On when the camera's event time is not the time Home Assistant has."""
+
+    _attr_translation_key = "clock"
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, entry, binding=None) -> None:
+        super().__init__(entry, channel=None, channel_device=False, binding=binding)
+        self._attr_unique_id = f"{self._identifier}_clock"
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self._listener.clock_out_of_sync)
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(self._listener.async_add_listener(self.async_write_ha_state))

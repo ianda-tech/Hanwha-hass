@@ -12,7 +12,7 @@ def test_shared_sensors_are_not_repeated_for_a_sunapi_camera() -> None:
     """The base detectors exist once. Rules, WiseAI, and alarms are the extras.
 
     A Wave-only camera creates the 32 detectors, two camera streams, one
-    analytics event, and six diagnostic sensors: 41. A camera Home Assistant
+    analytics event, and eight diagnostic sensors: 43. A camera Home Assistant
     can also reach with SUNAPI adds one sensor per configured rule, the WiseAI
     summary, and each alarm input or output. Those ids include the rule or
     alarm index, so they are not a second motion or person sensor.
@@ -34,6 +34,6 @@ def test_shared_sensors_are_not_repeated_for_a_sunapi_camera() -> None:
     combined = base + extras
     assert len(combined) == len(set(combined))
     # Two streams, one analytics event, six diagnostics, plus the detectors.
-    wave_only = 32 + 2 + 1 + 6
-    assert wave_only == 41
+    wave_only = 32 + 2 + 1 + 8
+    assert wave_only == 43
     assert wave_only + len(extras) > wave_only

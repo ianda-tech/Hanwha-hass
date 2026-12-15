@@ -199,8 +199,11 @@
       "alarm_output": {
         "name": "Alarm output {number}"
       },
-      "wiseai": {
-        "name": "WiseAI"
+      "wiseai_detection": {
+        "name": "WiseAI detection"
+      },
+      "clock": {
+        "name": "Camera clock out of sync"
       }
     },
     "camera": {
@@ -223,6 +226,18 @@
       },
       "opensdk_version": {
         "name": "Open SDK version"
+      },
+      "clock_drift": {
+        "name": "Clock drift"
+      },
+      "wiseai": {
+        "name": "WiseAI",
+        "state": {
+          "running": "Running",
+          "stopped": "Stopped",
+          "not_installed": "Not installed",
+          "built_in": "Built-in"
+        }
       },
       "event_stream": {
         "name": "Event stream",
@@ -503,9 +518,21 @@
       "analytics": {
         "name": "Analytics"
       }
+    },
+    "button": {
+      "sync_time": {
+        "name": "Sync time"
+      },
+      "start_wiseai": {
+        "name": "Start WiseAI"
+      }
     }
   },
   "issues": {
+    "clock_out_of_sync": {
+      "title": "Camera clock is out of sync",
+      "description": "{name} reported {device_time}. That is before 2020 or more than five minutes from Home Assistant, so the last-event time uses the time the event arrived. Use Sync time to set the camera clock and turn on NTP."
+    },
     "no_camera_controls": {
       "title": "Camera controls were not created",
       "description": "Allow configuration changes is on, but {model} did not return image or video-profile settings this integration can use. Diagnostics shows profile_count, capability_count and view_keys. The account may not be allowed to read attributes.cgi, or the response did not include ranges."

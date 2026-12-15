@@ -85,7 +85,11 @@ This picture is an illustration, not a screenshot.
 
 ## Why some cameras have more entities
 
-A camera that Home Assistant can also reach with SUNAPI has the same base sensors as a Wave-only camera, plus the Hanwha rule sensors (a line or area named by the camera), the WiseAI summary, and any alarm inputs and outputs the camera reports. Those are not a second copy of the Wave sensors. The event stream uses SUNAPI when the camera answers, and Wave's log otherwise, not both. The shared set is 41 entities: the event detectors, the main and sub streams, the analytics event, and the diagnostic sensors. The higher counts on the Hanwha cameras are those extra SUNAPI sensors. Their ids still start with the Wave resource id, so a reload does not add another set.
+A camera that Home Assistant can also reach with SUNAPI has the same base sensors as a Wave-only camera, plus the Hanwha rule sensors (a line or area named by the camera), the WiseAI summary, and any alarm inputs and outputs the camera reports. Those are not a second copy of the Wave sensors. The event stream uses SUNAPI when the camera answers, and Wave's log otherwise, not both. The shared set is 43 entities: the event detectors, the main and sub streams, the analytics event, the diagnostic sensors, and the clock sensors. The higher counts on the Hanwha cameras are those extra SUNAPI sensors.
+
+A last-event time of 1 or 2 January 2000 is the clock on that camera. A camera with no NTP starts at 2000-01-01 when it boots and then runs, so the time of day is real and the year is not. The XNF-A9014R that shows an event a few seconds ago has a set clock. When a reported time is before 2020 or more than five minutes from Home Assistant, the sensor uses the arrival time and Camera clock out of sync turns on. **Sync time** sets that camera from Home Assistant and enables NTP. It does not change the Wave server. A camera with no SUNAPI account has no button.
+
+**WiseAI** is Running, Stopped, Not installed, or Built-in. On the XNF-A9014R, firmware 26.04 and CGI 2.6.8, WiseAI is part of the camera rather than an Open SDK app, so the status is Built-in. The separate WiseAI detection sensor is on only while a person, vehicle, or other detection is on. A stopped Open SDK package gets **Start WiseAI**. Their ids still start with the Wave resource id, so a reload does not add another set.
 
 ## Install with HACS
 

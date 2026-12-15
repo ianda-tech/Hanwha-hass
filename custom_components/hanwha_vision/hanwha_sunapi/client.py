@@ -509,6 +509,32 @@ class SunapiClient:
             params=view_params or None,
         )
 
+    async def set_clock(self, *, utc_time: str, posix_tz: str, ntp_server: str) -> None:
+        """Set the clock to Home Assistant's time and turn NTP on.
+
+        This does not change a Wave server. Call it on the camera.
+        """
+        await self.request(
+            "system.cgi",
+            submenu="date",
+            action="set",
+            params={
+                "SyncType": "NTP",
+                "UTCTime": utc_time,
+                "POSIXTimeZone": posix_tz,
+                "NTPURLList": ntp_server,
+            },
+        )
+
+    async def control_app(self, app_id: str, mode: str) -> None:
+        """Start or restart one Open SDK app."""
+        await self.request(
+            "opensdk.cgi",
+            submenu="apps",
+            action="control",
+            params={"AppID": app_id, "Mode": mode},
+        )
+
     async def _read_wiseai(self) -> dict[str, str] | None:
         result = await self.request(
             "opensdk.cgi",
