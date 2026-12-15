@@ -92,6 +92,7 @@ class HanwhaCamera(CoordinatorEntity[HanwhaCoordinator], Camera):
             entry,
             channel=channel,
             channel_device=channel_device,
+            hass=coordinator.hass,
         )
         self._attr_model = snapshot.device.model
         self._attr_translation_key = role

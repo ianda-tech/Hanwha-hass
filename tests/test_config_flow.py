@@ -86,7 +86,7 @@ async def test_wave_flow_creates_one_server_entry(
         async def advanced(self, device_id: str):
             return None
 
-        def start_events(self, hass) -> None:
+        def start_events(self, hass, entry=None) -> None:
             return None
 
         async def iter_device_events(self, device_id: str):

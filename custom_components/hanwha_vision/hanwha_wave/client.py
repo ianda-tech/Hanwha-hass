@@ -138,6 +138,7 @@ class WaveServer:
         self._camera_cache: list[WaveDevice] | None = None
         self._camera_cache_at: float = 0.0
         self._camera_lock = asyncio.Lock()
+        self._ssl_context: ssl.SSLContext | None = None
 
     @property
     def base(self) -> str:
@@ -152,7 +153,7 @@ class WaveServer:
     async def open(self) -> None:
         if self._session is not None and not self._session.closed:
             return
-        connector = TCPConnector(ssl=self._ssl())
+        connector = TCPConnector(ssl=await self._connector_ssl())
         self._session = ClientSession(
             timeout=ClientTimeout(total=30),
             connector=connector,
@@ -302,17 +303,19 @@ class WaveServer:
     def subscribe(self, device_id: str) -> asyncio.Queue:
         return self._queues[device_id]
 
-    def start_events(self, hass) -> None:
+    def start_events(self, hass, entry) -> None:
         """Poll the event log and fan records out to camera queues.
 
-        This loop runs until the server is closed. A normal task is waited
-        on during startup, so the poll has to be a background task.
+        The loop runs until the config entry unloads. A task created on
+        ``hass`` directly is still waited on during startup. The config
+        entry background task is not.
         """
         if self._task is not None:
             return
-        self._task = hass.async_create_background_task(
+        self._task = entry.async_create_background_task(
+            hass,
             self._poll_events(),
-            name="hanwha_vision_wave_events",
+            "hanwha_vision_wave_events",
         )
 
     async def iter_device_events(self, device_id: str) -> AsyncIterator[dict[str, Any]]:
@@ -399,15 +402,25 @@ class WaveServer:
             headers["Authorization"] = f"Bearer {self.token}"
         return headers
 
-    def _ssl(self) -> ssl.SSLContext | bool:
+    async def _connector_ssl(self) -> ssl.SSLContext | bool:
+        """TLS settings for the connector. Building a context loads the CA store."""
         if not self.use_ssl:
             return False
         if self.verify_ssl:
             return True
-        context = ssl.create_default_context()
-        context.check_hostname = False
-        context.verify_mode = ssl.CERT_NONE
-        return context
+        if self._ssl_context is None:
+            self._ssl_context = await asyncio.get_running_loop().run_in_executor(
+                None, _unverified_ssl_context
+            )
+        return self._ssl_context
+
+
+def _unverified_ssl_context() -> ssl.SSLContext:
+    """A context that accepts the Wave server's own certificate."""
+    context = ssl.create_default_context()
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    return context
 
 
 def _device_name(row: dict[str, Any], device_id: str) -> str:
