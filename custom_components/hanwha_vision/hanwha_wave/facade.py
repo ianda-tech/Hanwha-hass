@@ -19,9 +19,9 @@ from ..hanwha_sunapi.models import (
     AnalyticsRule,
     DeviceInfo,
     DeviceSnapshot,
+    ProfilePolicy,
     StreamEndpoint,
     VideoProfile,
-    select_main_and_sub,
 )
 from .client import WaveDevice, WaveServer
 from .events import events_from_wave_records, rules_from_analytics
@@ -299,7 +299,6 @@ def _wave_streams(
     """
     del shared_host
     by_role = {item.role: item for item in mapped or []}
-    ranked_ids = _resolution_profile_ids(snapshot)
     token = getattr(wave, "token", None)
     username = getattr(sunapi, "username", None) if sunapi else None
     password = getattr(sunapi, "password", None) if sunapi else None
@@ -307,11 +306,33 @@ def _wave_streams(
     for role in ("main", "sub"):
         item = by_role.get(role)
         source_channel, profile_id = _mapped_profile(item)
+        bound = profile_id is not None
+        if not bound and role == "main":
+            profile_id = _default_profile_id(snapshot)
+            bound = profile_id is not None
         if profile_id is None:
-            profile_id = ranked_ids.get(role, 0)
+            profile_id = 0
         resolution = item.resolution if item and item.resolution else None
-        if resolution is None:
+        if resolution is None and bound:
             resolution = _profile_resolution(snapshot, profile_id, source_channel)
+        label = "primary" if role == "main" else "secondary"
+        if bound:
+            _LOGGER.info(
+                "Wave camera %s %s stream uses profile %s%s",
+                device.name,
+                label,
+                profile_id,
+                f" ({resolution})" if resolution else "",
+            )
+        else:
+            _LOGGER.info(
+                "Wave camera %s %s stream has no profile number in its URL%s",
+                device.name,
+                label,
+                f"; resolution {resolution} is shown but settings are not bound"
+                if resolution
+                else "",
+            )
         camera_url = bool(item and item.url and not _hosted_by_wave(item.url, wave))
         if camera_url and item is not None:
             endpoints.append(
@@ -324,6 +345,7 @@ def _wave_streams(
                     password=password if username else None,
                     resolution=resolution,
                     source_channel=source_channel,
+                    profile_bound=bound,
                 )
             )
             continue
@@ -336,6 +358,7 @@ def _wave_streams(
                 token=token,
                 resolution=resolution,
                 source_channel=source_channel,
+                profile_bound=bound,
             )
         )
     return endpoints
@@ -356,17 +379,20 @@ def _mapped_profile(item: MappedStream | None) -> tuple[int | None, int | None]:
     return source_channel, profile_id
 
 
-def _resolution_profile_ids(snapshot: DeviceSnapshot | None) -> dict[str, int]:
-    """Largest picture as primary and smallest H.264 as secondary, per channel 0."""
-    if snapshot is None or not snapshot.profiles:
-        return {}
-    found: dict[str, int] = {}
-    for channel, role, profile_id in select_main_and_sub(
-        snapshot.profiles, snapshot.policies
-    ):
-        if channel == 0:
-            found[role] = profile_id
-    return found
+def _default_profile_id(snapshot: DeviceSnapshot | None) -> int | None:
+    """The camera's own default profile, used only when Wave names no primary URL."""
+    if snapshot is None:
+        return None
+    for policy in snapshot.policies:
+        if not isinstance(policy, ProfilePolicy) or policy.channel not in {0, None}:
+            continue
+        for chosen in (policy.default_profile, policy.record_profile, policy.live_profile):
+            if chosen:
+                return chosen
+    for profile in snapshot.profiles:
+        if profile.channel == 0:
+            return profile.profile_id
+    return None
 
 
 def _profile_resolution(

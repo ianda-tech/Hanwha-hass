@@ -158,8 +158,14 @@ class HanwhaEventListener:
             self._start_unsub = None
             if self._stop.is_set() or self._task is not None:
                 return
+            _LOGGER.info(
+                "Starting Hanwha event stream for %s",
+                getattr(self._client, "host", None) or self.entry.title,
+            )
             self._task = self.entry.async_create_background_task(
-                self.hass, self._run(), name="hanwha_vision_event_stream"
+                self.hass,
+                self._run(),
+                name="hanwha_vision_event_stream",
             )
 
         self._start_unsub = schedule_background(self.hass, self.entry, _launch)

@@ -384,6 +384,7 @@ class WaveServer:
             self._start_unsub = None
             if self._stop.is_set() or self._task is not None:
                 return
+            _LOGGER.info("Starting Wave event poll for %s", self.host)
             self._task = entry.async_create_background_task(
                 hass,
                 self._poll_events(),

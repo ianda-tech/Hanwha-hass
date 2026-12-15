@@ -219,6 +219,11 @@ async def test_stream_retries_after_a_dropped_connection(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     client = fake.created[-1]
+    for _ in range(20):
+        if client.checks >= 2:
+            break
+        await asyncio.sleep(0)
+        await hass.async_block_till_done()
     assert client.checks >= 2
     stream = _entity_id(hass, "sensor", "SYNTHETIC0001_event_stream")
     assert hass.states.get(stream).state == "connected"
