@@ -229,7 +229,7 @@ async def _async_wave_cameras(hass: HomeAssistant, entry: HanwhaConfigEntry):
             camera_record(binding.client.device, snapshot.device.serial_number)
         )
     remember_server(hass, entry, getattr(wave, "system_name", None), records)
-    wave.start_events(hass)
+    wave.start_events(hass, entry)
     return bindings, wave
 
 

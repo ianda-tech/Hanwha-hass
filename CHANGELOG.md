@@ -22,6 +22,14 @@ The newest entry is the version in `custom_components/hanwha_vision/manifest.jso
 - Primary and secondary streams are chosen by picture size, and on Wave by the server's own primary and secondary mapping. The larger picture stays on the primary camera. Visible names are Primary and Secondary. Entity ids such as `_ch0_sub` are unchanged. Diagnostic sensors show Primary resolution and Secondary resolution.
 - Sub streams play again. On a direct camera the low stream is the H.264 profile from `videoprofile`, at `profileN/media.smp`, with the sensor number in the path on a multi-channel camera such as the XNF-A9014R. On a Wave camera that answers SUNAPI, that same profile is used with the camera's own account. A camera that only exists in Wave uses `rtsp://server:7001/{id}?stream=1` and the Wave session token, which is sent as a header and is not written into the URL. Entity ids are unchanged.
 
+## [2.1.2] - 2026-12-15
+
+### Fixed
+
+- Camera entities add on Home Assistant 2026.12. A camera is linked to the Wave server with `via_device_id` after that device is registered. The deprecated `via_device` tuple was rejected while the server device was still missing, so the camera was never added.
+- The Wave event poll is a config-entry background task. Startup no longer waits for `WaveServer._poll_events`.
+- The unverified TLS context for a Wave server is built off the event loop.
+
 ## [2.1.1] - 2026-12-15
 
 ### Fixed
