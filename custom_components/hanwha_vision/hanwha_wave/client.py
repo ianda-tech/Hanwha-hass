@@ -15,6 +15,8 @@ from urllib.parse import urlparse
 import aiohttp
 from aiohttp import ClientSession, ClientTimeout, TCPConnector
 
+from ..background import schedule_background
+
 _LOGGER = logging.getLogger(__name__)
 
 _CAMERA_TYPES = {"camera", "encoder", "multisensorcamera", "io module"}
@@ -131,6 +133,7 @@ class WaveServer:
         self._session: ClientSession | None = None
         self._queues: dict[str, asyncio.Queue] = defaultdict(asyncio.Queue)
         self._task: asyncio.Task | None = None
+        self._start_unsub = None
         self._stop = asyncio.Event()
         self._seen: set[str] = set()
         self._event_path: str | None = None
@@ -162,6 +165,10 @@ class WaveServer:
 
     async def close(self) -> None:
         self._stop.set()
+        unsub = self._start_unsub
+        self._start_unsub = None
+        if unsub is not None:
+            unsub()
         task = self._task
         self._task = None
         if task is not None and not task.done():
@@ -364,19 +371,26 @@ class WaveServer:
         return self._queues[device_id]
 
     def start_events(self, hass, entry) -> None:
-        """Poll the event log and fan records out to camera queues.
+        """Poll the event log after Home Assistant has finished starting.
 
-        The loop runs until the config entry unloads. A task created on
-        ``hass`` directly is still waited on during startup. The config
-        entry background task is not.
+        Creating the task during setup makes bootstrap wait on
+        ``WaveServer._poll_events``. The task is still owned by the config
+        entry, so unload cancels it.
         """
-        if self._task is not None:
+        if self._task is not None or self._start_unsub is not None:
             return
-        self._task = entry.async_create_background_task(
-            hass,
-            self._poll_events(),
-            "hanwha_vision_wave_events",
-        )
+
+        def _launch() -> None:
+            self._start_unsub = None
+            if self._stop.is_set() or self._task is not None:
+                return
+            self._task = entry.async_create_background_task(
+                hass,
+                self._poll_events(),
+                "hanwha_vision_wave_events",
+            )
+
+        self._start_unsub = schedule_background(hass, entry, _launch)
 
     async def iter_device_events(self, device_id: str) -> AsyncIterator[dict[str, Any]]:
         queue = self.subscribe(device_id)

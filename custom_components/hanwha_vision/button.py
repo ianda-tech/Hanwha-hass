@@ -82,6 +82,7 @@ class HanwhaSyncTimeButton(HanwhaEntity, ButtonEntity):
         super().__init__(entry, channel=None, channel_device=False, binding=binding)
         self._client = binding.client
         self._attr_unique_id = f"{self._identifier}_sync_time"
+        self._suggest("button", "sync_time")
 
     async def async_press(self) -> None:
         await sync_camera_clock(self.hass, self._client)
@@ -100,6 +101,7 @@ class HanwhaWiseAiButton(HanwhaEntity, ButtonEntity):
         super().__init__(entry, channel=None, channel_device=False, binding=binding)
         self._client = binding.client
         self._attr_unique_id = f"{self._identifier}_start_wiseai"
+        self._suggest("button", "start_wiseai")
 
     async def async_press(self) -> None:
         target = sunapi_of(self._client)

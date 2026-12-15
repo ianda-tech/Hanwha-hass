@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import re
 
+from homeassistant.util import slugify
+
 RULE_LABELS = {
     "line_crossing": "Line crossing",
     "intrusion": "Intrusion",
@@ -29,6 +31,33 @@ RULE_LABELS = {
 }
 
 _PLACEHOLDER_WORD = re.compile(r"^(name|rule|area|zone|line)\d+$")
+
+
+_LEADING_NUMBER = re.compile(r"^\d+\s*[\.\-:)]\s*")
+_ZONE_PREFIX = re.compile(r"^(?:front_yard|alfresco)_\d+_")
+
+
+def camera_object_slug(name: str | None) -> str:
+    """Slug for a new entity id.
+
+    The device name keeps its leading number (``5. Garage Entry``). The
+    entity id drops that number, and a Wave zone prefix such as
+    ``front_yard_2_`` or ``alfresco_3_``, so the id is ``garage_entry`` or
+    ``driveway``.
+    """
+    text = _LEADING_NUMBER.sub("", (name or "").strip())
+    slug = slugify(text) or "camera"
+    trimmed = _ZONE_PREFIX.sub("", slug)
+    return trimmed or slug
+
+
+def entity_object_id(device_name: str | None, thing: str) -> str:
+    """``<camera_slug>_<thing>`` for a newly created entity."""
+    thing_slug = slugify(thing) or "entity"
+    camera = camera_object_slug(device_name)
+    if thing_slug == camera or thing_slug.startswith(f"{camera}_"):
+        return thing_slug
+    return f"{camera}_{thing_slug}"
 
 
 _INDEX_NOUN = {
@@ -76,7 +105,7 @@ def human_rule_name(
     elif index and camera:
         tail = index
     elif index:
-        return index
+        return f"{label} - {index}"
     else:
         fallback = _fallback(kind, sub_type, raw)
         if fallback == "zone" or _same(fallback, label):

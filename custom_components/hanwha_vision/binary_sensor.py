@@ -184,7 +184,6 @@ async def _setup_camera(hass, entry, binding, async_add_entities):
                     sub_type=None,
                     holders=holders,
                     binding=binding,
-                    camera_name=snapshot.device.device_name,
                 )
             )
     for index in snapshot.alarm_inputs:
@@ -231,7 +230,6 @@ async def _setup_camera(hass, entry, binding, async_add_entities):
                 sub_type=record.get("sub_type"),
                 holders=holders,
                 binding=binding,
-                camera_name=snapshot.device.device_name,
             )
         )
         known_rules.add(key)
@@ -286,7 +284,6 @@ async def _setup_camera(hass, entry, binding, async_add_entities):
             sub_type=event.sub_type,
             holders=holders,
             binding=binding,
-            camera_name=snapshot.device.device_name,
         )
         async_add_entities([sensor])
         _persist()
@@ -436,6 +433,7 @@ class HanwhaBinarySensor(HanwhaEntity, BinarySensorEntity):
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
         suffix = spec.kind
         self._attr_unique_id = f"{self._identifier}_ch{channel}_{suffix}"
+        self._suggest("binary_sensor", spec.kind)
 
     @property
     def available(self) -> bool:
@@ -502,6 +500,7 @@ class HanwhaRuleBinarySensor(HanwhaBinarySensor):
         self._attr_translation_key = None
         self._attr_name = name
         self._attr_unique_id = f"{self._identifier}_ch{channel}_{kind}_{rule_id}"
+        self._suggest("binary_sensor", name)
 
     def note(self, *, rule_name: str, sub_type: str | None, name: str) -> None:
         """Keep the stored rule name in step with the latest event."""
@@ -551,6 +550,7 @@ class HanwhaAlarmBinarySensor(HanwhaEntity, BinarySensorEntity):
         self._attr_translation_key = kind
         self._attr_translation_placeholders = {"number": str(index)}
         self._attr_unique_id = f"{self._identifier}_{kind}_{index}"
+        self._suggest("binary_sensor", f"{kind}_{index}")
 
     @property
     def available(self) -> bool:
@@ -595,6 +595,7 @@ class HanwhaWiseAiBinarySensor(HanwhaEntity, BinarySensorEntity):
         """Create the WiseAI aggregate on the parent device."""
         super().__init__(entry, channel=None, channel_device=False, binding=binding)
         self._attr_unique_id = f"{self._identifier}_wiseai"
+        self._suggest("binary_sensor", "wiseai")
 
     @property
     def is_on(self) -> bool:
@@ -628,6 +629,7 @@ class HanwhaClockBinarySensor(HanwhaEntity, BinarySensorEntity):
     def __init__(self, entry, binding=None) -> None:
         super().__init__(entry, channel=None, channel_device=False, binding=binding)
         self._attr_unique_id = f"{self._identifier}_clock"
+        self._suggest("binary_sensor", "clock")
 
     @property
     def is_on(self) -> bool:

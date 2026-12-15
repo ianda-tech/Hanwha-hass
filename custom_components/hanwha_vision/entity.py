@@ -15,6 +15,7 @@ from homeassistant.helpers.device_registry import (
 from homeassistant.helpers.entity import Entity
 
 from .const import CONF_USE_SSL, DOMAIN, MANUFACTURER
+from .names import entity_object_id
 from .hanwha_sunapi.models import DeviceSnapshot
 from .runtime import HanwhaConfigEntry
 
@@ -57,6 +58,12 @@ class HanwhaEntity(Entity):
         """Point the device page at the proxied web UI."""
         await super().async_added_to_hass()
         _set_proxy_configuration_url(self.hass, self._identifier)
+
+    def _suggest(self, domain: str, thing: str) -> None:
+        """Suggest an entity id. Does not change the unique id."""
+        data = self._coordinator.data
+        name = data.device.device_name if data is not None else None
+        suggest_entity_id(self, domain, name, thing)
 
     @property
     def available(self) -> bool:
@@ -162,6 +169,18 @@ def _http_configuration_url(value: str | None) -> str | None:
     if parsed.scheme in {"http", "https"} and parsed.hostname:
         return value
     return None
+
+
+def suggest_entity_id(
+    entity: Entity, domain: str, device_name: str | None, thing: str
+) -> None:
+    """Suggest ``<camera_slug>_<thing>`` for a new entity.
+
+    The unique id is left alone. An entity that is already in the registry
+    keeps the id and name set there. Only the first registration uses this
+    suggestion.
+    """
+    entity.entity_id = f"{domain}.{entity_object_id(device_name, thing)}"
 
 
 def _identifier(snapshot: DeviceSnapshot, entry: HanwhaConfigEntry) -> str:

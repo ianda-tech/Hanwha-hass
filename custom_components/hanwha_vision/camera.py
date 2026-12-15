@@ -13,7 +13,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import OPT_SUB_STREAM
 from .coordinator import HanwhaCoordinator
-from .entity import _identifier, build_device_info
+from .entity import _identifier, build_device_info, suggest_entity_id
 from .hanwha_sunapi.errors import SunapiAccountLocked, SunapiAuthError, SunapiError
 from .hanwha_sunapi.models import StreamEndpoint
 from .runtime import HanwhaConfigEntry
@@ -135,6 +135,7 @@ class HanwhaCamera(CoordinatorEntity[HanwhaCoordinator], Camera):
         )
         self._attr_model = snapshot.device.model
         self._attr_translation_key = "primary" if role == "main" else "secondary"
+        suggest_entity_id(self, "camera", snapshot.device.device_name, role)
         self._attr_unique_id = f"{self._identifier}_ch{channel}_{role}"
 
     @property

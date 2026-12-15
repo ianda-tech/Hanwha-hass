@@ -33,6 +33,8 @@ async def async_setup_entry(
 class HanwhaNumber(HanwhaConfigEntity, NumberEntity):
     """A numeric camera setting. Slider moves are debounced."""
 
+    _entity_domain = "number"
+
     _attr_mode = NumberMode.SLIDER
     _attr_native_step = 1
 
