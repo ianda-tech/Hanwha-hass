@@ -11,7 +11,8 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .controls import PreparedControl, lookup_value
 from .coordinator import HanwhaCoordinator
 from .entity import _identifier, build_device_info
-from .hanwha_sunapi.errors import SunapiError
+from .camera_rights import report_camera_admin_issue
+from .hanwha_sunapi.errors import SunapiError, SunapiPermissionError
 from .runtime import HanwhaConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
@@ -53,6 +54,12 @@ class HanwhaConfigEntity(CoordinatorEntity[HanwhaCoordinator]):
             hass=self.coordinator.hass,
         )
 
+    def _camera_name(self) -> str:
+        data = self.coordinator.data
+        if data is None:
+            return "Camera"
+        return data.device.device_name or data.device.model or "Camera"
+
     def _current(self) -> str | None:
         data = self.coordinator.data
         if data is None:
@@ -80,12 +87,24 @@ class HanwhaConfigEntity(CoordinatorEntity[HanwhaCoordinator]):
                 self._control.action,
                 params,
             )
+        except SunapiPermissionError as err:
+            _LOGGER.debug("Configuration write was refused")
+            name = self._camera_name()
+            report_camera_admin_issue(self.hass, self._entry, name, failed=True)
+            self.async_write_ha_state()
+            raise HomeAssistantError(
+                "Camera account lacks admin rights for settings. "
+                "Add a camera admin account in the integration options."
+            ) from err
         except SunapiError as err:
             _LOGGER.debug("Configuration write failed: %s", type(err).__name__)
             self.async_write_ha_state()
             raise HomeAssistantError(
                 "The camera did not accept the configuration change."
             ) from err
+        report_camera_admin_issue(
+            self.hass, self._entry, self._camera_name(), failed=False
+        )
         readback = lookup_value(
             flat,
             self._control.read_channel,

@@ -33,7 +33,7 @@ from .entity_migration import (
     retire_extra_wave_channels,
 )
 from .hanwha_wave.client import WaveServer
-from .hanwha_wave.facade import WaveCameraClient, open_sunapi
+from .hanwha_wave.facade import WaveCameraClient, open_sunapi, sunapi_login
 from .wave_names import camera_record, matching_resources, normalise_mac, server_registry_id, shared_addresses
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -95,8 +95,14 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 
             ident = _identifier(binding.coordinator.data, entry)
             if unique.startswith(ident):
+                snapshot = binding.coordinator.data
+                name = snapshot.device.device_name or snapshot.device.model or "Camera"
                 await sync_camera_clock(
-                    hass, binding.client, call.data.get("ntp_server") or None
+                    hass,
+                    binding.client,
+                    call.data.get("ntp_server") or None,
+                    entry=entry,
+                    camera_name=name,
                 )
                 binding.listener.clock_out_of_sync = False
                 binding.listener._clock_issue(False)
@@ -198,7 +204,14 @@ async def _async_wave_cameras(hass: HomeAssistant, entry: HanwhaConfigEntry):
     _shared_hosts, shared_macs = shared_addresses(devices)
     via = server_registry_id(getattr(wave, "server_id", None) or data["host"])
     for device in devices:
-        sunapi = await open_sunapi(device, camera_user, camera_password, verify)
+        login_user, login_password, prefer_given = sunapi_login(entry, device)
+        sunapi = await open_sunapi(
+            device,
+            login_user or camera_user,
+            login_password or camera_password,
+            verify,
+            prefer_given=prefer_given,
+        )
         client = WaveCameraClient(wave, device, sunapi)
         client.via_registry_id = via
         client.publish_mac = normalise_mac(device.mac) not in shared_macs

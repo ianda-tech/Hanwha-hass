@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [semantic versions](CONTRIBUTING.md).
 The newest entry is the version in `custom_components/hanwha_vision/manifest.json`.
 
+## [2.3.1] - 2026-12-15
+
+### Fixed
+
+- Settings and Sync time are sent as a Digest POST with a fresh nonce. A 401 from the camera is retried with the new challenge, including `qop` and `nc`. The request is never sent with basic authentication. A viewer account that can read but cannot change settings no longer locks later reads, and a repair says the camera account lacks admin rights. An optional camera admin username and password in the integration options is used instead of the account Wave stored. Leave the camera id blank for every camera, or set one Wave device id. The password stays in the config entry and is not logged.
+- Sync time is a diagnostic button, next to Clock drift.
+
 ## [2.3.0] - 2026-12-15
 
 ### Added

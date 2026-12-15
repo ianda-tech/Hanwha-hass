@@ -12,6 +12,7 @@ import re
 import ssl
 import time
 from collections.abc import AsyncIterator
+from urllib.parse import urlencode
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -44,7 +45,7 @@ from .models import (
     StreamEndpoint,
     select_main_and_sub,
 )
-from .writes import ensure_allowed
+from .writes import READ_ACTIONS, ensure_allowed
 from .parse import (
     alarms_from_flat,
     attribute_flags_from_xml,
@@ -184,17 +185,42 @@ class SunapiClient:
         permission_error_on_401: bool = False,
         timeout: ClientTimeout | None = None,
     ) -> SunapiResponse:
-        """Perform one read-only GET and return the parsed body."""
+        """Perform one SUNAPI call and return the parsed body.
+
+        Reads stay GET. A set, update, or control is a POST. The Digest
+        header uses that method and a fresh nonce, so a viewer account that
+        can read still fails the write without locking later reads.
+        """
         ensure_allowed(cgi, submenu, action, params)
         query = self._query(submenu, action, params)
-        url = self._url(cgi, path_suffix).with_query(query)
-        status, headers, content = await self._exchange(
-            url,
-            accept=accept,
-            timeout=timeout or _DEFAULT_TIMEOUT,
+        writing = action not in READ_ACTIONS and action is not None
+        if writing:
+            url = self._url(cgi, path_suffix)
+            body = urlencode(query).encode()
+            status, headers, content = await self._exchange(
+                url,
+                accept=accept,
+                timeout=timeout or _DEFAULT_TIMEOUT,
+                permission_error_on_401=permission_error_on_401,
+                method="POST",
+                body=body,
+                content_type="application/x-www-form-urlencoded",
+                fresh_challenge=True,
+            )
+        else:
+            url = self._url(cgi, path_suffix).with_query(query)
+            status, headers, content = await self._exchange(
+                url,
+                accept=accept,
+                timeout=timeout or _DEFAULT_TIMEOUT,
+                permission_error_on_401=permission_error_on_401,
+            )
+        return self._interpret(
+            status,
+            headers.get("Content-Type", ""),
+            content,
             permission_error_on_401=permission_error_on_401,
         )
-        return self._interpret(status, headers.get("Content-Type", ""), content)
 
     async def search_timeline(self, channel: int, start: str, end: str):
         """Read ``recording.cgi?msubmenu=timeline&action=view`` for one channel."""
@@ -712,12 +738,20 @@ class SunapiClient:
         accept: str,
         timeout: ClientTimeout,
         permission_error_on_401: bool,
+        method: str = "GET",
+        body: bytes = b"",
+        content_type: str | None = None,
+        fresh_challenge: bool = False,
     ) -> tuple[int, Any, bytes]:
         response = await self._open_stream(
             url,
             accept=accept,
             timeout=timeout,
             permission_error_on_401=permission_error_on_401,
+            method=method,
+            body=body,
+            content_type=content_type,
+            fresh_challenge=fresh_challenge,
         )
         try:
             content = await response.read()
@@ -734,52 +768,70 @@ class SunapiClient:
         permission_error_on_401: bool = False,
         allow_redirects: bool = True,
         extra_headers: dict[str, str] | None = None,
+        method: str = "GET",
+        body: bytes = b"",
+        content_type: str | None = None,
+        fresh_challenge: bool = False,
     ) -> Any:
-        """Open a response after at most one Digest retry.
+        """Open a response after a Digest challenge.
 
-        The returned response is left open for the caller to read.
+        A read is retried once. A write starts without a saved nonce so
+        nginx can issue a new one, and a ``stale`` challenge is retried
+        again. A write that is still refused does not block later reads.
         """
         self._gate.raise_if_blocked()
         await self.open()
         assert self._session is not None
         timeout = timeout or _STREAM_TIMEOUT
+        limit = 3 if fresh_challenge else 2
         async with self._lock:
             self._gate.raise_if_blocked()
-            response = await self._send(
-                url,
-                accept,
-                timeout,
-                allow_redirects=allow_redirects,
-                extra_headers=extra_headers,
-            )
-            if response.status == 490:
-                body = await response.read()
-                await response.release()
-                self._fail(response.status, body, permission_error_on_401=False)
-            if response.status == 401:
+            send_auth = not fresh_challenge
+            response = None
+            for attempt in range(1, limit + 1):
+                response = await self._send(
+                    url,
+                    accept,
+                    timeout,
+                    method=method,
+                    body=body,
+                    content_type=content_type,
+                    send_auth=send_auth,
+                    allow_redirects=allow_redirects,
+                    extra_headers=extra_headers,
+                )
+                if response.status == 490:
+                    payload = await response.read()
+                    await response.release()
+                    self._fail(response.status, payload, permission_error_on_401=False)
+                if response.status != 401 or attempt == limit:
+                    break
                 www = response.headers.get("WWW-Authenticate", "")
                 await response.release()
                 if not self._digest.process_challenge(www):
+                    if fresh_challenge and self._authenticated:
+                        raise SunapiPermissionError(
+                            "Camera account lacks admin rights for settings"
+                        )
                     self._fail_status(
                         401,
                         "Authentication failed",
                         permission_error_on_401=permission_error_on_401,
                     )
-                response = await self._send(
-                    url,
-                    accept,
-                    timeout,
-                    allow_redirects=allow_redirects,
-                    extra_headers=extra_headers,
-                )
-                if response.status in {401, 490, 491}:
-                    body = await response.read()
-                    await response.release()
-                    self._fail(
-                        response.status,
-                        body,
-                        permission_error_on_401=permission_error_on_401,
+                send_auth = True
+            assert response is not None
+            if response.status in {401, 490, 491}:
+                payload = await response.read()
+                await response.release()
+                if fresh_challenge and self._authenticated and response.status == 401:
+                    raise SunapiPermissionError(
+                        "Camera account lacks admin rights for settings"
                     )
+                self._fail(
+                    response.status,
+                    payload,
+                    permission_error_on_401=permission_error_on_401,
+                )
             if response.status < 400:
                 self._authenticated = True
             return response
@@ -792,18 +844,28 @@ class SunapiClient:
         *,
         allow_redirects: bool = True,
         extra_headers: dict[str, str] | None = None,
+        method: str = "GET",
+        body: bytes = b"",
+        content_type: str | None = None,
+        send_auth: bool = True,
     ) -> Any:
         assert self._session is not None
         headers = {"Accept": accept}
+        if content_type:
+            headers["Content-Type"] = content_type
         if extra_headers:
             headers.update(extra_headers)
-        authorization = self._digest.authorization("GET", url)
-        if authorization:
-            headers["Authorization"] = authorization
+        if send_auth:
+            authorization = self._digest.authorization(method, url, body)
+            if authorization and not authorization.lower().startswith("basic "):
+                headers["Authorization"] = authorization
         try:
             request = {"headers": headers, "timeout": timeout}
             if not allow_redirects:
                 request["allow_redirects"] = False
+            if method == "POST":
+                request["data"] = body
+                return await self._session.post(url, **request)
             return await self._session.get(url, **request)
         except (aiohttp.ClientError, asyncio.TimeoutError) as err:
             raise SunapiConnectionError(
@@ -816,6 +878,8 @@ class SunapiClient:
         text = body.decode("utf-8", errors="replace")
         payload, _, _flat = parse_body(body, "")
         code, detail = error_from_payload(status, text, payload)
+        if detail and ("<html" in detail.lower() or "<!doctype" in detail.lower()):
+            detail = f"The camera refused the request (HTTP {status})."
         self._fail_status(
             status,
             detail,

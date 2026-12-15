@@ -13,7 +13,8 @@ from homeassistant.util import dt as dt_util
 
 from .clock import posix_timezone
 from .entity import HanwhaEntity
-from .hanwha_sunapi.errors import SunapiError
+from .camera_rights import report_camera_admin_issue
+from .hanwha_sunapi.errors import SunapiError, SunapiPermissionError
 from .hanwha_sunapi.parse import wiseai_install_state
 from .runtime import HanwhaConfigEntry
 
@@ -56,7 +57,14 @@ def ntp_server_for(client, override: str | None = None) -> str:
     return "pool.ntp.org"
 
 
-async def sync_camera_clock(hass: HomeAssistant, client, ntp_server: str | None = None) -> None:
+async def sync_camera_clock(
+    hass: HomeAssistant,
+    client,
+    ntp_server: str | None = None,
+    *,
+    entry=None,
+    camera_name: str = "Camera",
+) -> None:
     """Set one camera's clock. A Wave server is left alone."""
     target = sunapi_of(client)
     if target is None:
@@ -68,15 +76,24 @@ async def sync_camera_clock(hass: HomeAssistant, client, ntp_server: str | None 
             posix_tz=posix_timezone(hass.config.time_zone or "UTC", moment),
             ntp_server=ntp_server_for(client, ntp_server),
         )
+    except SunapiPermissionError as err:
+        if entry is not None:
+            report_camera_admin_issue(hass, entry, camera_name, failed=True)
+        raise HomeAssistantError(
+            "Camera account lacks admin rights for settings. "
+            "Add a camera admin account in the integration options."
+        ) from err
     except SunapiError as err:
-        raise HomeAssistantError(f"The camera did not accept the clock: {err}") from err
+        raise HomeAssistantError("The camera did not accept the clock.") from err
+    if entry is not None:
+        report_camera_admin_issue(hass, entry, camera_name, failed=False)
 
 
 class HanwhaSyncTimeButton(HanwhaEntity, ButtonEntity):
     """Set this camera's clock from Home Assistant and enable NTP."""
 
     _attr_translation_key = "sync_time"
-    _attr_entity_category = EntityCategory.CONFIG
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(self, entry, binding) -> None:
         super().__init__(entry, channel=None, channel_device=False, binding=binding)
@@ -84,7 +101,11 @@ class HanwhaSyncTimeButton(HanwhaEntity, ButtonEntity):
         self._attr_unique_id = f"{self._identifier}_sync_time"
 
     async def async_press(self) -> None:
-        await sync_camera_clock(self.hass, self._client)
+        snapshot = self._coordinator.data
+        name = snapshot.device.device_name or snapshot.device.model or "Camera"
+        await sync_camera_clock(
+            self.hass, self._client, entry=self._entry, camera_name=name
+        )
         self._listener.clock_out_of_sync = False
         self._listener.clock_drift = None
         self._listener._clock_issue(False)

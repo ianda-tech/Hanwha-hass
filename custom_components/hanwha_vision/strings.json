@@ -84,13 +84,19 @@
           "enable_sub_stream": "Secondary stream",
           "enable_diagnostic_sensors": "Diagnostic device sensors",
           "allow_configuration_changes": "Allow configuration changes",
-          "ai_auto_off_seconds": "Detection auto-off"
+          "ai_auto_off_seconds": "Detection auto-off",
+          "camera_admin_id": "Camera id",
+          "camera_admin_username": "Camera admin username",
+          "camera_admin_password": "Camera admin password"
         },
         "data_description": {
           "enable_sub_stream": "Show the secondary stream as a second camera. The entity id stays the same.",
           "enable_diagnostic_sensors": "Expose model, firmware, CGI version and Open SDK version.",
           "allow_configuration_changes": "Show day/night, image, and stream profile controls. New installs leave this off. Changes are sent one at a time and read back.",
-          "ai_auto_off_seconds": "Seconds a person, face, plate or vehicle detection stays on after the last report. Those events often never send a clear. 0 keeps the last report. Motion, lines and intrusion still follow the camera."
+          "ai_auto_off_seconds": "Seconds a person, face, plate or vehicle detection stays on after the last report. Those events often never send a clear. 0 keeps the last report. Motion, lines and intrusion still follow the camera.",
+          "camera_admin_id": "Leave blank to use this account for every camera. Set a Wave device id to override one camera.",
+          "camera_admin_username": "Used for settings and Sync time. Leave blank to keep the account Wave stored.",
+          "camera_admin_password": "Leave blank to keep the saved password. It is stored in the config entry and is not written to the log."
         }
       }
     }
@@ -543,6 +549,10 @@
     "secondary_not_lower": {
       "title": "Secondary stream is not a lower resolution",
       "description": "{name} keeps the primary and secondary profiles from the recorder. Secondary is {secondary}, which is not a lower resolution than primary {primary}. The streams were left in that order."
+    },
+    "camera_admin_rights": {
+      "title": "Camera account lacks admin rights for settings",
+      "description": "{name} can be read, but settings and Sync time were refused. The account Wave stored may be a viewer. Set a camera admin username and password in the integration options. The password stays in the config entry."
     }
   }
 }

@@ -251,13 +251,44 @@ class WaveCameraClient:
         return {f"Channel.0.{setting[0]}": str(setting[1])}
 
 
-async def open_sunapi(device: WaveDevice, username: str | None, password: str | None, verify_ssl: bool) -> SunapiClient | None:
+def sunapi_login(entry, device: WaveDevice) -> tuple[str | None, str | None, bool]:
+    """Account for one camera. An admin override wins over the Wave-stored user.
+
+    The password stays in the config entry. Callers must not log the tuple.
+    """
+    options = getattr(entry, "options", None) or {}
+    admins = options.get("camera_admins") if isinstance(options.get("camera_admins"), dict) else {}
+    row = admins.get(device.device_id) if device.device_id else None
+    if isinstance(row, dict) and row.get("username") and row.get("password"):
+        return str(row["username"]), str(row["password"]), True
+    admin_user = str(options.get("camera_admin_username") or "")
+    admin_password = str(options.get("camera_admin_password") or "")
+    if admin_user and admin_password:
+        return admin_user, admin_password, True
+    data = getattr(entry, "data", None) or {}
+    user = device.username or data.get("camera_username") or None
+    secret = device.password or data.get("camera_password") or None
+    return user, secret, False
+
+
+async def open_sunapi(
+    device: WaveDevice,
+    username: str | None,
+    password: str | None,
+    verify_ssl: bool,
+    *,
+    prefer_given: bool = False,
+) -> SunapiClient | None:
     """Return a SUNAPI client when the camera URL answers, else None.
 
     A locked or rejected camera account is left alone. Wave streams still work.
+    ``prefer_given`` uses the admin override instead of the account Wave stored.
     """
-    user = device.username or username
-    secret = device.password or password
+    if prefer_given and username and password:
+        user, secret = username, password
+    else:
+        user = device.username or username
+        secret = device.password or password
     if not device.host or not user or not secret:
         return None
     client = SunapiClient(
