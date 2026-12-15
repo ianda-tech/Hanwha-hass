@@ -68,6 +68,7 @@
     },
     "abort": {
       "already_configured": "This camera is already configured.",
+      "already_on_wave": "This camera is already managed by a Wisenet Wave server.",
       "unique_id_mismatch": "These credentials belong to a different camera."
     }
   },
@@ -244,9 +245,9 @@
       "day_night": {
         "name": "Day/night mode",
         "state": {
-          "Auto": "Auto",
-          "Color": "Colour",
-          "BW": "Black and white"
+          "auto": "Auto",
+          "color": "Colour",
+          "bw": "Black and white"
         }
       },
       "compensation": {

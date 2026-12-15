@@ -21,18 +21,22 @@ from homeassistant.helpers.device_registry import format_mac
 from .const import (
     CONF_CONNECTION,
     CONF_MAC,
+    CONF_MANAGED_CAMERAS,
+    CONF_SERVER_NAME,
     CONF_USE_SSL,
     CONNECTION_SUNAPI,
     CONNECTION_WAVE,
     DEFAULT_PORT,
     DEFAULT_WAVE_PORT,
     DOMAIN,
+    FALLBACK_ENTRY_TITLE,
     DEFAULT_AI_AUTO_OFF,
     OPT_AI_AUTO_OFF,
     OPT_ALLOW_CONFIG,
     OPT_DIAGNOSTICS,
     OPT_SUB_STREAM,
 )
+from .wave_names import camera_record, iter_managed, managed_match
 from .hanwha_wave.client import WaveServer
 from .hanwha_sunapi.client import SunapiClient
 from .hanwha_sunapi.errors import (
@@ -134,6 +138,8 @@ class HanwhaConfigFlow(ConfigFlow, domain=DOMAIN):
         """
         mac = _normalise_mac(discovery_info.macaddress)
         host = discovery_info.ip
+        if managed_match(iter_managed(self.hass), mac=mac, host=host, serial=None):
+            return self.async_abort(reason="already_on_wave")
         if mac:
             for entry in self._async_current_entries(include_ignore=False):
                 entry_mac = _normalise_mac(entry.data.get(CONF_MAC))
@@ -317,8 +323,9 @@ class HanwhaConfigFlow(ConfigFlow, domain=DOMAIN):
             )
         await self.async_set_unique_id(f"wave:{server_id}")
         self._abort_if_unique_id_configured()
+        server_name = getattr(server, "system_name", None) or FALLBACK_ENTRY_TITLE
         return self.async_create_entry(
-            title="Wisenet Wave",
+            title=server_name,
             data={
                 CONF_CONNECTION: CONNECTION_WAVE,
                 CONF_HOST: user_input[CONF_HOST].strip(),
@@ -329,6 +336,8 @@ class HanwhaConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_VERIFY_SSL: bool(user_input[CONF_VERIFY_SSL]),
                 "camera_username": user_input.get("camera_username") or "",
                 "camera_password": user_input.get("camera_password") or "",
+                CONF_SERVER_NAME: server_name,
+                CONF_MANAGED_CAMERAS: [camera_record(camera) for camera in cameras],
             },
         )
 

@@ -291,3 +291,35 @@ async def test_dhcp_updates_existing_and_discovers_new(
     )
     assert fresh["type"] is FlowResultType.FORM
     assert fresh["step_id"] == "user"
+
+
+async def test_dhcp_skips_a_camera_already_on_wave(hass: HomeAssistant) -> None:
+    """A discovered camera the Wave server already lists is not offered again."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="wave:srv-1",
+        title="DARSO-KSDE-WAVE",
+        data={
+            **_user_input(port=7001, use_ssl=True),
+            CONF_CONNECTION: CONNECTION_WAVE,
+            "server_name": "DARSO-KSDE-WAVE",
+            "managed_cameras": [
+                {
+                    "id": "cam-pool",
+                    "name": "7. Pool Side",
+                    "mac": "e4:30:22:00:00:07",
+                    "host": "192.0.2.212",
+                }
+            ],
+        },
+    )
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_DHCP},
+        data=SimpleNamespace(
+            ip="192.0.2.212", hostname="pool", macaddress="e43022000007"
+        ),
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_on_wave"

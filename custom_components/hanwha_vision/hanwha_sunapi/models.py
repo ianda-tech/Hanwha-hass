@@ -122,6 +122,10 @@ class DeviceSnapshot:
     views: dict[str, dict[str, str]] = field(default_factory=dict)
     capabilities: dict = field(default_factory=dict)
     capability_source: str = "attributes"
+    registry_id: str | None = None
+    via_registry_id: str | None = None
+    publish_mac: bool = True
+    configuration_url: str | None = None
 
     @property
     def channels(self) -> list[int]:

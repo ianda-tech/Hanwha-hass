@@ -3,6 +3,13 @@
 from __future__ import annotations
 
 from custom_components.hanwha_vision.hanwha_wave.client import WaveDevice, WaveServer, devices_from_payload
+from custom_components.hanwha_vision.names import canonical_rule_id
+from custom_components.hanwha_vision.wave_names import (
+    name_from_system_info,
+    shared_addresses,
+    usable_model,
+    wave_registry_id,
+)
 from custom_components.hanwha_vision.hanwha_wave.events import events_from_wave_records
 from custom_components.hanwha_vision.hanwha_wave.settings import advanced_to_capabilities
 
@@ -88,3 +95,36 @@ def test_advanced_parameters_become_the_same_controls() -> None:
     assert capabilities["camera:DayNightMode"].options == ("Auto", "Color", "BW")
     assert capabilities["camera:Sharpness"].maximum == 32
     assert "camera:Unrelated" not in capabilities
+
+
+def test_shared_ip_keeps_two_wave_ids_and_real_models() -> None:
+    """A masked view and a normal view on one address are not the same camera."""
+    devices = devices_from_payload(
+        [
+            {
+                "id": "res-masked",
+                "name": "6. Alfresco MASKED",
+                "url": "http://192.168.1.213/media.smp",
+                "mac": "E4-30-22-00-00-0D",
+                "model": "media.smp",
+            },
+            {
+                "id": "res-alf",
+                "name": "6. Alfressco",
+                "url": "http://192.168.1.213/",
+                "mac": "E4-30-22-00-00-0D",
+                "model": "IPCAM",
+            },
+        ]
+    )
+    assert [device.name for device in devices] == ["6. Alfresco MASKED", "6. Alfressco"]
+    assert wave_registry_id(devices[0].device_id) != wave_registry_id(devices[1].device_id)
+    hosts, macs = shared_addresses(devices)
+    assert hosts == {"192.168.1.213"}
+    assert macs
+    assert usable_model("IPCAM", "media.smp", "XNF-A9014R") == "XNF-A9014R"
+    assert usable_model("media.smp", "IPCAM") is None
+    assert name_from_system_info({"name": "DARSO-KSDE-WAVE"}) == "DARSO-KSDE-WAVE"
+    assert name_from_system_info({"name": "Wisenet Wave"}) is None
+    assert canonical_rule_id("01") == "1"
+    assert canonical_rule_id("a" * 36) is None

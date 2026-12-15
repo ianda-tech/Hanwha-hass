@@ -12,7 +12,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import OPT_DIAGNOSTICS
 from .coordinator import HanwhaCoordinator
-from .entity import build_device_info
+from .entity import _identifier, build_device_info
 from .runtime import HanwhaConfigEntry
 
 _STREAM_OPTIONS = ["connected", "disconnected", "reauth_required"]
@@ -74,7 +74,7 @@ class _HanwhaSensor(CoordinatorEntity[HanwhaCoordinator], SensorEntity):
         self._entry = entry
         self._listener = runtime.listener
         snapshot = coordinator.data
-        identifier = snapshot.device.unique_id or entry.unique_id or entry.entry_id
+        identifier = _identifier(snapshot, entry)
         self._attr_translation_key = key
         self._attr_unique_id = f"{identifier}_{key}"
         self._attr_device_info = build_device_info(

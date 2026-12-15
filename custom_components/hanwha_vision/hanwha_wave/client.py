@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import ssl
+import time
 from collections import defaultdict
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -92,10 +93,10 @@ def devices_from_payload(payload: Any) -> list[WaveDevice]:
         devices.append(
             WaveDevice(
                 device_id=device_id,
-                name=str(row.get("name") or row.get("url") or device_id),
+                name=_device_name(row, device_id),
                 url=row.get("url") or row.get("streamUrl") or None,
                 mac=_text(row.get("mac") or row.get("physicalId")),
-                model=_text(row.get("model")),
+                model=_device_model(row),
                 vendor=_text(row.get("vendor") or row.get("manufacturer")),
                 server_id=_text(row.get("serverId") or row.get("server_id")),
                 username=_text(credentials.get("user") or credentials.get("username")),
@@ -133,6 +134,10 @@ class WaveServer:
         self._stop = asyncio.Event()
         self._seen: set[str] = set()
         self._event_path: str | None = None
+        self.system_name: str | None = None
+        self._camera_cache: list[WaveDevice] | None = None
+        self._camera_cache_at: float = 0.0
+        self._camera_lock = asyncio.Lock()
 
     @property
     def base(self) -> str:
@@ -204,9 +209,46 @@ class WaveServer:
                 info.get("serverId") or info.get("localId") or info.get("id")
             )
         self.server_id = self.server_id or self.host
+        await self._load_system_name(info if isinstance(info, dict) else None)
         return self.server_id
 
     async def cameras(self) -> list[WaveDevice]:
+        """Return the camera list, reusing a fetch from the last few seconds."""
+        async with self._camera_lock:
+            if self._camera_cache is not None and time.monotonic() - self._camera_cache_at < 20:
+                return list(self._camera_cache)
+            devices = await self._fetch_cameras()
+            await self._load_system_name(None)
+            self._camera_cache = devices
+            self._camera_cache_at = time.monotonic()
+            return list(devices)
+
+    async def refresh_device(self, device_id: str) -> WaveDevice | None:
+        """Return the current Wave record for one resource, including a renamed camera."""
+        for device in await self.cameras():
+            if device.device_id == device_id:
+                return device
+        return None
+
+    async def _load_system_name(self, info: dict[str, Any] | None) -> None:
+        """Remember the site or server name. A generic label is ignored."""
+        from ..wave_names import name_from_servers, name_from_system_info
+
+        chosen = name_from_system_info(info) if info else None
+        if not chosen:
+            payload = await self._get_json("/rest/v2/servers") or await self._get_json(
+                "/rest/v1/servers"
+            )
+            chosen = name_from_servers(payload, self.server_id)
+        if not chosen and info is None:
+            fresh = await self._get_json("/rest/v2/system/info") or await self._get_json(
+                "/rest/v1/system/info"
+            )
+            chosen = name_from_system_info(fresh)
+        if chosen:
+            self.system_name = chosen
+
+    async def _fetch_cameras(self) -> list[WaveDevice]:
         for path in _DEVICE_PATHS:
             payload = await self._get_json(path)
             if payload is None:
@@ -359,6 +401,25 @@ class WaveServer:
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
         return context
+
+
+def _device_name(row: dict[str, Any], device_id: str) -> str:
+    name = _text(row.get("name"))
+    if name and "://" not in name and not name.lower().endswith(".smp"):
+        return name
+    return device_id
+
+
+def _device_model(row: dict[str, Any]) -> str | None:
+    info = row.get("info") if isinstance(row.get("info"), dict) else {}
+    parameters = row.get("parameters") if isinstance(row.get("parameters"), dict) else {}
+    return _text(
+        row.get("model")
+        or row.get("deviceModel")
+        or row.get("modelName")
+        or info.get("model")
+        or parameters.get("model")
+    )
 
 
 def _text(value: Any) -> str | None:

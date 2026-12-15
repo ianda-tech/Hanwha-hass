@@ -8,6 +8,7 @@ from typing import Any
 
 from ..hanwha_sunapi.events import _classify_analytic
 from ..hanwha_sunapi.models import HanwhaEvent
+from ..names import canonical_rule_id
 
 _DIRECT = {
     "cameramotionevent": "motion",
@@ -54,7 +55,7 @@ def _one(record: dict[str, Any], channel: int) -> list[HanwhaEvent]:
             kind=kind,
             channel=channel,
             state=state,
-            rule_id=str(params.get("ruleId") or params.get("ruleIndex") or "") or None,
+            rule_id=_rule_id(params),
             sub_type=event_type,
             occurred_at=occurred,
             attributes=attributes,
@@ -76,6 +77,13 @@ def _kinds(compact: str, text: str) -> list[str]:
     if not found:
         found.append("unknown")
     return found
+
+
+def _rule_id(params: dict[str, Any]) -> str | None:
+    raw = params.get("ruleId") or params.get("ruleIndex") or params.get("ruleID")
+    if raw in (None, ""):
+        return None
+    return canonical_rule_id(str(raw))
 
 
 def _params(value: Any) -> dict[str, Any]:

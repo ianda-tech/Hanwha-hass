@@ -82,20 +82,18 @@ async def test_day_night_select_writes_and_reads_back(
     await hass.async_block_till_done()
     state = hass.states.get("select.front_gate_day_night_mode")
     assert state is not None
-    assert state.state in {"Auto", "auto"}
+    assert state.state == "auto"
+    assert state.attributes["options"] == ["auto", "color", "bw"]
     await hass.services.async_call(
         "select",
         "select_option",
-        {"entity_id": "select.front_gate_day_night_mode", "option": "Color"},
+        {"entity_id": "select.front_gate_day_night_mode", "option": "color"},
         blocking=True,
     )
     await hass.async_block_till_done()
     assert fake.writes[-1]["params"]["DayNightMode"] == "Color"
     assert fake.writes[-1]["action"] == "set"
-    assert hass.states.get("select.front_gate_day_night_mode").state in {
-        "Color",
-        "Colour",
-    }
+    assert hass.states.get("select.front_gate_day_night_mode").state == "color"
 
 
 async def test_rejected_write_keeps_the_previous_state(
@@ -122,10 +120,10 @@ async def test_rejected_write_keeps_the_previous_state(
         await hass.services.async_call(
             "select",
             "select_option",
-            {"entity_id": "select.front_gate_day_night_mode", "option": "BW"},
+            {"entity_id": "select.front_gate_day_night_mode", "option": "bw"},
             blocking=True,
         )
-    assert hass.states.get("select.front_gate_day_night_mode").state in {"Auto", "auto"}
+    assert hass.states.get("select.front_gate_day_night_mode").state == "auto"
 
 
 def test_every_control_key_has_a_name_on_each_platform() -> None:
@@ -149,6 +147,11 @@ def test_every_control_key_has_a_name_on_each_platform() -> None:
         missing = [key for key in keys if not block.get(key, {}).get("name")]
         assert not missing, platform
     assert strings["entity"]["select"]["wdr_level"]["name"] == "WDR level"
+    assert set(strings["entity"]["select"]["day_night"]["state"]) == {
+        "auto",
+        "color",
+        "bw",
+    }
 
 
 async def test_wdr_level_select_keeps_its_name(

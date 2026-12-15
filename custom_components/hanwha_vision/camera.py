@@ -11,7 +11,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import OPT_SUB_STREAM
 from .coordinator import HanwhaCoordinator
-from .entity import build_device_info
+from .entity import _identifier, build_device_info
 from .hanwha_sunapi.errors import SunapiAccountLocked, SunapiAuthError, SunapiError
 from .hanwha_sunapi.models import StreamEndpoint
 from .runtime import HanwhaConfigEntry
@@ -86,7 +86,7 @@ class HanwhaCamera(CoordinatorEntity[HanwhaCoordinator], Camera):
         self._role = role
         self._endpoint = endpoint
         snapshot = coordinator.data
-        self._identifier = snapshot.device.unique_id or entry.unique_id or entry.entry_id
+        self._identifier = _identifier(snapshot, entry)
         self._attr_device_info = build_device_info(
             snapshot,
             entry,

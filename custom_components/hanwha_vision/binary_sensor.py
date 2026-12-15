@@ -17,7 +17,7 @@ from homeassistant.helpers.storage import Store
 from .const import DOMAIN
 from .entity import HanwhaEntity, _identifier
 from .hanwha_sunapi.events import ONE_SHOT_KINDS, TRANSIENT_KINDS
-from .names import RULE_LABELS, human_rule_name, parse_rule_unique_id
+from .names import RULE_LABELS, canonical_rule_id, human_rule_name, parse_rule_unique_id
 from .runtime import HanwhaConfigEntry
 
 
@@ -165,13 +165,16 @@ async def _setup_camera(hass, entry, binding, async_add_entities):
         for rule in snapshot.rules:
             if rule.channel != channel:
                 continue
+            stable_rule = canonical_rule_id(rule.rule_id)
+            if stable_rule is None:
+                continue
             entities.append(
                 _rule_sensor(
                     entry,
                     channel=channel,
                     channel_device=channel_device,
                     kind=rule.kind,
-                    rule_id=rule.rule_id,
+                    rule_id=stable_rule,
                     rule_name=rule.name,
                     sub_type=None,
                     holders=holders,
@@ -242,15 +245,16 @@ async def _setup_camera(hass, entry, binding, async_add_entities):
     def _discover(event) -> None:
         """Add a per-rule sensor the first time a WiseAI rule is seen."""
         rule_name = event.attributes.get("rule_name")
+        stable_rule = canonical_rule_id(event.rule_id)
         if (
             event.channel is None
-            or not event.rule_id
+            or stable_rule is None
             or not isinstance(rule_name, str)
             or not rule_name
             or event.kind not in RULE_LABELS
         ):
             return
-        key = (event.channel, event.kind, str(event.rule_id))
+        key = (event.channel, event.kind, stable_rule)
         name = human_rule_name(
             event.kind, rule_name, sub_type=event.sub_type
         )
@@ -267,7 +271,7 @@ async def _setup_camera(hass, entry, binding, async_add_entities):
             channel=event.channel,
             channel_device=channel_device,
             kind=event.kind,
-            rule_id=str(event.rule_id),
+            rule_id=stable_rule,
             rule_name=rule_name,
             sub_type=event.sub_type,
             holders=holders,

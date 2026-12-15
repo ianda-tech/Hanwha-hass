@@ -8,6 +8,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DOMAIN, UPDATE_INTERVAL
+from .entity_migration import sync_camera_device
 from .hanwha_sunapi.client import SunapiClient
 from .hanwha_sunapi.errors import (
     SunapiAccountLocked,
@@ -42,7 +43,7 @@ class HanwhaCoordinator(DataUpdateCoordinator[DeviceSnapshot]):
     async def _async_update_data(self) -> DeviceSnapshot:
         """Fetch a read-only snapshot."""
         try:
-            return await self.client.collect_snapshot()
+            snapshot = await self.client.collect_snapshot()
         except SunapiAccountLocked as err:
             raise ConfigEntryAuthFailed(
                 "The camera blocked this account (HTTP 490). "
@@ -57,3 +58,5 @@ class HanwhaCoordinator(DataUpdateCoordinator[DeviceSnapshot]):
             raise UpdateFailed(f"Cannot reach {self.client.host}") from err
         except SunapiError as err:
             raise UpdateFailed("The camera returned an unexpected response") from err
+        sync_camera_device(self.hass, snapshot)
+        return snapshot
