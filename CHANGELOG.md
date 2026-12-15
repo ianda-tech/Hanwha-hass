@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [semantic versions](CONTRIBUTING.md).
 The newest entry is the version in `custom_components/hanwha_vision/manifest.json`.
 
+## [2.2.0] - 2026-12-15
+
+### Added
+
+- Recordings in the Media panel under Hanwha Vision: server or standalone camera, then camera, date, and clip. Each clip shows the time and duration and plays in the browser.
+- Wave footage, bookmarks, and analytics events, played from the server's MP4 endpoint. The session token stays on the request and is not written to the log.
+- SUNAPI timeline search for a camera or NVR that is not behind a configured Wave server, with ffmpeg remuxing the RTSP playback.
+- An **Export recording clip** action that saves an MP4 into the Home Assistant media folder.
+- A `recording` attribute on the last-event sensor.
+
 ## [2.1.0] - 2026-12-15
 
 ### Added

@@ -195,6 +195,15 @@ class SunapiClient:
         )
         return self._interpret(status, headers.get("Content-Type", ""), content)
 
+    async def search_timeline(self, channel: int, start: str, end: str):
+        """Read ``recording.cgi?msubmenu=timeline&action=view`` for one channel."""
+        return await self.request(
+            "recording.cgi",
+            submenu="timeline",
+            action="view",
+            params={"Channel": channel, "FromDate": start, "ToDate": end},
+        )
+
     async def get_device_info(self) -> DeviceInfo:
         """Read ``system.cgi?msubmenu=deviceinfo&action=view``."""
         result = await self.request("system.cgi", submenu="deviceinfo", action="view")

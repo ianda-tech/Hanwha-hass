@@ -40,6 +40,28 @@ _LOGGER = logging.getLogger(__name__)
 _NO_CONTROLS = "no_camera_controls"
 
 
+async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+    """Register the clip proxy and the export action."""
+    from homeassistant.exceptions import HomeAssistantError
+    from homeassistant.util import dt as dt_util
+
+    from .clip_view import RecordingClipView, export_clip_file
+
+    hass.http.register_view(RecordingClipView())
+
+    async def _export(call) -> None:
+        start = dt_util.as_utc(call.data["start"])
+        end = dt_util.as_utc(call.data["end"])
+        if end <= start:
+            raise HomeAssistantError("The clip end must be after the start.")
+        path = await export_clip_file(hass, call.data["entity_id"], start, end)
+        _LOGGER.info("Saved a Hanwha Vision clip to the media folder")
+        _LOGGER.debug("Clip path %s", path)
+
+    hass.services.async_register(DOMAIN, "export_clip", _export)
+    return True
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: HanwhaConfigEntry) -> bool:
     """Connect to a camera and start the event stream."""
     if entry.data.get(CONF_CONNECTION) == CONNECTION_WAVE:

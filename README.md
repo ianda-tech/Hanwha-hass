@@ -13,7 +13,7 @@
 
 <p align="center">
   <a href="https://github.com/hacs/integration"><img alt="HACS custom integration" src="https://img.shields.io/badge/HACS-Custom-41BDF5.svg"></a>
-  <a href="CHANGELOG.md"><img alt="Version 2.0.0" src="https://img.shields.io/badge/version-2.0.0-blue"></a>
+  <a href="https://github.com/ianda-tech/Hanwha-hass/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/ianda-tech/Hanwha-hass?display_name=tag&label=version"></a>
   <a href="https://www.home-assistant.io/"><img alt="Minimum Home Assistant 2025.1.0" src="https://img.shields.io/badge/Home%20Assistant-2025.1.0-41BDF5"></a>
   <a href="https://github.com/ianda-tech/Hanwha-hass/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/ianda-tech/Hanwha-hass/actions/workflows/ci.yml/badge.svg"></a>
 </p>
@@ -24,7 +24,7 @@ A wrong password is sent through the Digest handshake once. **HTTP 490 (account 
 
 | | |
 | --- | --- |
-| Version | [2.0.0](CHANGELOG.md) |
+| Version | [Latest release](https://github.com/ianda-tech/Hanwha-hass/releases) |
 | Versions | [How versions and tags work](CONTRIBUTING.md) |
 | Home Assistant | 2025.1.0 or newer |
 | Install | [HACS](#install-with-hacs) or [manual](#manual-install) |
@@ -39,6 +39,7 @@ A wrong password is sent through the Digest handshake once. **HTTP 490 (account 
 | Motion, tamper, WiseAI events | SUNAPI `monitordiff` | SUNAPI `monitordiff` | Wave event log |
 | Image and stream settings | When **Allow configuration changes** is on | Same, with the camera's SUNAPI account | Wave advanced parameters only |
 | Alarm input and output state | Yes. Nothing is switched | Yes, when SUNAPI answers | No |
+| Recordings in Media | SUNAPI timeline, played through ffmpeg | Wave footage and events, played as MP4 from the server | Same as a reached camera when the server has footage |
 
 ## What it looks like
 
@@ -59,6 +60,24 @@ These pictures are illustrations of the setup form, the device page, a camera ca
 <p align="center">
   <img alt="Illustration of a Wisenet Wave server sending Front gate, Driveway, and Lobby into Home Assistant" src="docs/images/wave.jpg" width="720">
 </p>
+
+## Recordings
+
+Open **Media → Hanwha Vision**. A Wave server is listed by its server name, then each camera by the name stored on Wave, then a date, then the clips. A camera added on its own skips the server level and starts at its dates. A camera that belongs to a configured Wave server is not listed a second time.
+
+<p align="center">
+  <img alt="Illustration of the Media panel showing Hanwha Vision recordings for one camera on one day" src="docs/images/recordings.jpg" width="720">
+</p>
+
+Each clip shows the time, the kind (recording, motion, person, line crossing, and so on), and the duration. Choosing one plays it in the browser. Wave clips are the server's MP4, requested with the session token in the header and proxied by Home Assistant so the token is not in the page address. A direct camera or NVR is searched with `recording.cgi?msubmenu=timeline`. Playback is the camera's RTSP recording URL, remuxed by ffmpeg. The browser plays H.264 in that MP4. H.265 from the camera may not play until the camera or the Wave server transcodes it. Clips longer than 15 minutes are refused.
+
+The action **Export recording clip** writes the same MP4 into `media/hanwha_vision/`. The last-event sensor has a `recording` attribute with a media-source link covering a short window around that event.
+
+This picture is an illustration, not a screenshot.
+
+## Why some cameras have more entities
+
+A camera that Home Assistant can also reach with SUNAPI has the same base sensors as a Wave-only camera, plus the Hanwha rule sensors (a line or area named by the camera), the WiseAI summary, and any alarm inputs and outputs the camera reports. Those are not a second copy of the Wave sensors. The event stream uses SUNAPI when the camera answers, and Wave's log otherwise, not both. The shared set is 41 entities: the event detectors, the main and sub streams, the analytics event, and the diagnostic sensors. The higher counts on the Hanwha cameras are those extra SUNAPI sensors. Their ids still start with the Wave resource id, so a reload does not add another set.
 
 ## Install with HACS
 

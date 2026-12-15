@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.core import HomeAssistant
@@ -13,6 +13,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import OPT_DIAGNOSTICS
 from .coordinator import HanwhaCoordinator
 from .entity import _identifier, build_device_info
+from .recordings import media_uri
 from .runtime import HanwhaConfigEntry
 
 _STREAM_OPTIONS = ["connected", "disconnected", "reauth_required"]
@@ -138,5 +139,22 @@ class HanwhaLastEventSensor(_HanwhaSensor):
 
     @property
     def extra_state_attributes(self) -> dict[str, str | None]:
-        """Expose the last event name without the raw payload."""
-        return {"event_name": self._listener.last_event_name}
+        """Expose the last event name and a short recording around it."""
+        attributes: dict[str, str | None] = {"event_name": self._listener.last_event_name}
+        moment = self._listener.last_event_at
+        snapshot = self.coordinator.data
+        if moment is None or snapshot is None:
+            return attributes
+        client = self.coordinator.client
+        device = getattr(client, "device", None)
+        camera_id = device.device_id if device is not None else None
+        if camera_id is None:
+            camera_id = getattr(snapshot, "registry_id", None) or snapshot.device.unique_id
+        if camera_id:
+            attributes["recording"] = media_uri(
+                self._entry.entry_id,
+                camera_id,
+                moment - timedelta(seconds=15),
+                moment + timedelta(seconds=30),
+            )
+        return attributes

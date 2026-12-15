@@ -3,7 +3,7 @@
   "name": "Hanwha Vision",
   "codeowners": ["@ianda-tech"],
   "config_flow": true,
-  "dependencies": ["ffmpeg"],
+  "dependencies": ["ffmpeg", "media_source"],
   "dhcp": [
     {
       "macaddress": "E43022*"
@@ -16,7 +16,7 @@
   "integration_type": "device",
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/ianda-tech/Hanwha-hass/issues",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "zeroconf": [
     {
       "type": "_http._tcp.local.",
