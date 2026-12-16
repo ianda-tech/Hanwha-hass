@@ -14,17 +14,19 @@ from custom_components.hanwha_vision.hanwha_sunapi.capabilities import parse_cap
 from custom_components.hanwha_vision.hanwha_sunapi.models import (
     DeviceInfo,
     DeviceSnapshot,
-    StreamEndpoint,
     ProfilePolicy,
+    StreamEndpoint,
     VideoProfile,
 )
 from custom_components.hanwha_vision.hanwha_wave.client import WaveDevice, WaveServer
 from custom_components.hanwha_vision.hanwha_wave.facade import _wave_streams
 from custom_components.hanwha_vision.hanwha_wave.streams import (
     MappedStream,
+    channel_and_profile,
     stream_balance_warning,
     streams_from_wave,
 )
+from custom_components.hanwha_vision.stream_profile import played_resolution
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
@@ -221,6 +223,64 @@ def test_fisheye_secondary_controls_use_the_profile_in_the_wave_url() -> None:
     assert stable_profile_unique_id(
         "fisheye_ch0_sub_profile_resolution"
     ) is None
+
+
+def test_sub_camera_controls_and_resolution_sensor_share_the_played_profile() -> None:
+    """The picture, the controls, and the sensor use the profile in the played URL.
+
+    Wave can report 480x480 while profile 1 is configured as 640x640. The
+    secondary camera plays profile 1, so the sensor shows 640x640 too.
+    """
+    mapped = streams_from_wave(
+        {
+            "mediaStreams": [
+                {"encoderIndex": 0, "resolution": "3536x3536"},
+                {"encoderIndex": 1, "resolution": "480x480"},
+            ],
+            "streamUrls": {
+                "1": "rtsp://192.0.2.40:554/0/profile2/media.smp",
+                "2": "rtsp://192.0.2.40:554/0/profile1/media.smp",
+            },
+        }
+    )
+    snapshot = _profile_snapshot()
+    snapshot.views["videoprofile"]["Channel.0.Profile.1.Resolution"] = "640x640"
+    snapshot.profiles[0] = VideoProfile(
+        0, 1, encoding="MJPEG", resolution="640x640", frame_rate="10", bitrate="512"
+    )
+    streams = _wave_streams(
+        WaveServer("192.0.2.5", username="wave", password="secret"),
+        WaveDevice(
+            "fisheye",
+            "1. Fisheye",
+            "http://192.0.2.40/",
+            None,
+            "XNF-A9014RV",
+            "Hanwha",
+            "srv",
+            "camera",
+            "camera-secret",
+            None,
+        ),
+        snapshot,
+        mapped=mapped,
+    )
+    snapshot.streams = streams
+    sub = next(item for item in streams if item.role == "sub")
+    source = authorized_stream_url(sub, username="camera", password="camera-secret")
+    assert source is not None
+    played_id = channel_and_profile(source)[1]
+    controls = {
+        item.control_id: item
+        for item in prepare_controls(snapshot)
+        if item.role == "sub"
+    }
+    sensor = played_resolution(snapshot, sub.channel, "sub")
+    assert played_id == 1
+    assert controls["profile_resolution"].profile_id == played_id
+    assert controls["profile_resolution"].current == "640x640"
+    assert sensor == controls["profile_resolution"].current
+    assert sub.resolution == sensor
 
 
 def test_secondary_without_a_profile_url_is_not_bound_to_primary() -> None:

@@ -26,8 +26,9 @@ from ..hanwha_sunapi.models import (
 from .client import WaveDevice, WaveServer
 from .events import events_from_wave_records, rules_from_analytics
 from .settings import advanced_to_capabilities
-from .streams import MappedStream, channel_and_profile, streams_from_wave
+from ..stream_profile import configured_resolution
 from ..wave_names import camera_name, usable_model, wave_registry_id
+from .streams import MappedStream, channel_and_profile, streams_from_wave
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -312,9 +313,15 @@ def _wave_streams(
             bound = profile_id is not None
         if profile_id is None:
             profile_id = 0
-        resolution = item.resolution if item and item.resolution else None
-        if resolution is None and bound:
-            resolution = _profile_resolution(snapshot, profile_id, source_channel)
+        resolution = None
+        if bound:
+            resolution = configured_resolution(
+                snapshot,
+                profile_id,
+                source_channel if source_channel is not None else 0,
+            )
+        if resolution is None and item and item.resolution:
+            resolution = item.resolution
         label = "primary" if role == "main" else "secondary"
         if bound:
             _LOGGER.info(
@@ -392,29 +399,6 @@ def _default_profile_id(snapshot: DeviceSnapshot | None) -> int | None:
     for profile in snapshot.profiles:
         if profile.channel == 0:
             return profile.profile_id
-    return None
-
-
-def _profile_resolution(
-    snapshot: DeviceSnapshot | None,
-    profile_id: int | None,
-    source_channel: int | None,
-) -> str | None:
-    """Resolution of the profile Wave named, not the role a size sort would pick."""
-    if snapshot is None or not profile_id:
-        return None
-    matches = [
-        profile for profile in snapshot.profiles if profile.profile_id == profile_id
-    ]
-    if source_channel is not None:
-        for profile in matches:
-            if profile.channel == source_channel:
-                return profile.resolution
-    for profile in matches:
-        if profile.channel == 0:
-            return profile.resolution
-    if matches:
-        return matches[0].resolution
     return None
 
 

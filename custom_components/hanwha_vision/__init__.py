@@ -50,23 +50,14 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     from homeassistant.exceptions import HomeAssistantError
     from homeassistant.util import dt as dt_util
 
-    from homeassistant.components.frontend import async_register_built_in_panel
-
     from .clip_view import RecordingClipView, export_clip_file
+    from .panel import async_register
     from .proxy import CameraProxyView, CameraUiView
 
     hass.http.register_view(RecordingClipView())
     hass.http.register_view(CameraUiView())
     hass.http.register_view(CameraProxyView())
-    async_register_built_in_panel(
-        hass,
-        "iframe",
-        sidebar_title="Hanwha cameras",
-        sidebar_icon="mdi:cctv",
-        frontend_url_path="hanwha-vision",
-        config={"url": "/api/hanwha_vision/ui"},
-        require_admin=True,
-    )
+    await async_register(hass)
 
     async def _export(call) -> None:
         start = dt_util.as_utc(call.data["start"])

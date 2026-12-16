@@ -11,7 +11,7 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from .clock import posix_timezone
+from .clock import default_ntp_server, posix_timezone
 from .entity import HanwhaEntity
 from .hanwha_sunapi.errors import SunapiError
 from .hanwha_sunapi.parse import wiseai_install_state
@@ -46,14 +46,11 @@ def sunapi_of(client):
 
 
 def ntp_server_for(client, override: str | None = None) -> str:
-    """Prefer an explicit server, then the Wave server, then the public pool."""
+    """Prefer an explicit server, then the host gateway, then au.pool.ntp.org."""
+    del client
     if override:
         return override
-    wave = getattr(client, "wave", None)
-    host = getattr(wave, "host", None)
-    if host:
-        return str(host)
-    return "pool.ntp.org"
+    return default_ntp_server()
 
 
 async def sync_camera_clock(hass: HomeAssistant, client, ntp_server: str | None = None) -> None:

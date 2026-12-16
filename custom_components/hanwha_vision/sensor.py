@@ -200,15 +200,9 @@ class HanwhaResolutionSensor(_HanwhaSensor):
         data = self.coordinator.data
         if data is None:
             return None
-        stream = data.stream_for(self._channel, self._role)
-        if stream is None:
-            return None
-        if stream.resolution:
-            return stream.resolution
-        for profile in data.profiles:
-            if profile.channel == self._channel and profile.profile_id == stream.profile_id:
-                return profile.resolution
-        return None
+        from .stream_profile import played_resolution
+
+        return played_resolution(data, self._channel, self._role)
 
 
 class HanwhaLastEventSensor(_HanwhaSensor):

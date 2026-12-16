@@ -6,6 +6,7 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+import voluptuous as vol
 from homeassistant.config_entries import (
     SOURCE_DHCP,
     SOURCE_REAUTH,
@@ -236,6 +237,123 @@ async def test_reconfigure_keeps_blank_password(
     assert result["reason"] == "reconfigure_successful"
     assert entry.data[CONF_HOST] == "192.0.2.20"
     assert entry.data[CONF_PASSWORD] == PASSWORD
+
+
+async def test_reconfigure_wave_keeps_blank_passwords_and_its_connection(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    """A Wave entry stays on Wave, and blank passwords keep the stored ones."""
+    seen: dict[str, object] = {}
+
+    class _Server:
+        def __init__(self, *args, **kwargs) -> None:
+            seen["password"] = kwargs.get("password")
+
+        async def login(self) -> str:
+            return "srv-1"
+
+        async def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(
+        "custom_components.hanwha_vision.config_flow.WaveServer", _Server
+    )
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="wave:srv-1",
+        title="Wave",
+        data={
+            CONF_CONNECTION: CONNECTION_WAVE,
+            CONF_HOST: "192.168.1.10",
+            CONF_PORT: 7001,
+            CONF_USERNAME: "wave",
+            CONF_PASSWORD: "wave-secret",
+            CONF_USE_SSL: True,
+            "verify_ssl": False,
+            "camera_username": "admin",
+            "camera_password": "cam-secret",
+        },
+    )
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={
+            "source": SOURCE_RECONFIGURE,
+            "entry_id": entry.entry_id,
+            "unique_id": entry.unique_id,
+        },
+    )
+    markers = {
+        key.schema: key
+        for key in result["data_schema"].schema
+        if isinstance(key, vol.Marker)
+    }
+    assert isinstance(markers[CONF_PASSWORD], vol.Optional)
+    assert isinstance(markers["camera_password"], vol.Optional)
+    assert markers[CONF_CONNECTION].description["suggested_value"] == CONNECTION_WAVE
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_HOST: "192.168.1.10",
+            CONF_PORT: 7001,
+            CONF_USERNAME: "wave",
+            CONF_PASSWORD: "",
+            CONF_USE_SSL: True,
+            "verify_ssl": False,
+            CONF_CONNECTION: CONNECTION_WAVE,
+            "camera_username": "admin",
+            "camera_password": "",
+        },
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_PASSWORD] == "wave-secret"
+    assert entry.data["camera_password"] == "cam-secret"
+    assert entry.data[CONF_CONNECTION] == CONNECTION_WAVE
+    assert seen["password"] == "wave-secret"
+
+
+async def test_reconfigure_rejects_sunapi_on_a_wave_port(hass: HomeAssistant) -> None:
+    """Choosing SUNAPI for a Wave address explains that, and stores nothing."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="wave:srv-1",
+        title="Wave",
+        data={
+            CONF_CONNECTION: CONNECTION_WAVE,
+            CONF_HOST: "192.168.1.10",
+            CONF_PORT: 7001,
+            CONF_USERNAME: "wave",
+            CONF_PASSWORD: "wave-secret",
+            CONF_USE_SSL: True,
+            "verify_ssl": False,
+        },
+    )
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={
+            "source": SOURCE_RECONFIGURE,
+            "entry_id": entry.entry_id,
+            "unique_id": entry.unique_id,
+        },
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_HOST: "192.168.1.10",
+            CONF_PORT: 7001,
+            CONF_USERNAME: "wave",
+            CONF_PASSWORD: "",
+            CONF_USE_SSL: True,
+            "verify_ssl": False,
+            CONF_CONNECTION: "sunapi",
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"]["base"] == "sunapi_on_wave"
+    assert entry.data[CONF_PASSWORD] == "wave-secret"
+    assert entry.data[CONF_CONNECTION] == CONNECTION_WAVE
 
 
 async def test_options_flow(hass: HomeAssistant, monkeypatch) -> None:

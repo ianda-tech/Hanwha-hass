@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 from .hanwha_sunapi.capabilities import ParameterCapability
 from .hanwha_sunapi.models import DeviceSnapshot
+from .stream_profile import resolve_played_stream
 
 _ON = {"true", "on", "enable", "enabled", "yes", "1"}
 _OFF = {"false", "off", "disable", "disabled", "no", "0"}
@@ -144,15 +145,18 @@ def prepare_controls(snapshot: DeviceSnapshot) -> list[PreparedControl]:
             prepared.append(control)
             seen.add(identity)
         for stream in snapshot.streams:
-            if stream.channel != channel or not stream.profile_bound:
+            if stream.channel != channel:
+                continue
+            resolved = resolve_played_stream(stream, snapshot)
+            if not resolved.bound or resolved.profile_id is None:
                 continue
             prepared.extend(
                 _profile_controls(
                     snapshot,
                     stream.channel,
-                    stream.profile_id,
+                    resolved.profile_id,
                     stream.role,
-                    stream.source_channel,
+                    resolved.source_channel,
                 )
             )
         wisestream = _wisestream_control(snapshot, channel)
@@ -271,16 +275,21 @@ def _profile_has_wisestream(snapshot: DeviceSnapshot, channel: int) -> bool:
     for stream in snapshot.streams:
         if stream.channel != channel:
             continue
+        resolved = resolve_played_stream(stream, snapshot)
+        if not resolved.bound or resolved.profile_id is None:
+            continue
         read_channel = (
-            stream.channel if stream.source_channel is None else stream.source_channel
+            stream.channel
+            if resolved.source_channel is None
+            else resolved.source_channel
         )
-        encoding = lookup_value(flat, read_channel, "EncodingType", stream.profile_id)
+        encoding = lookup_value(flat, read_channel, "EncodingType", resolved.profile_id)
         prefix = _codec_prefix(encoding)
         if prefix and lookup_value(
-            flat, read_channel, f"{prefix}.WiseStream", stream.profile_id
+            flat, read_channel, f"{prefix}.WiseStream", resolved.profile_id
         ):
             return True
-        if lookup_value(flat, read_channel, "WiseStream", stream.profile_id):
+        if lookup_value(flat, read_channel, "WiseStream", resolved.profile_id):
             return True
     return False
 

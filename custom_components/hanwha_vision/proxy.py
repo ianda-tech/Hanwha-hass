@@ -9,7 +9,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import secrets
 import ssl
+import time
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 from yarl import URL
@@ -17,6 +19,7 @@ from yarl import URL
 import aiohttp
 from aiohttp import ClientSession, ClientTimeout, TCPConnector, web
 from homeassistant.components.http import HomeAssistantView
+from homeassistant.components.http.const import KEY_AUTHENTICATED, KEY_HASS_USER
 from homeassistant.components.http.decorators import require_admin
 from homeassistant.core import HomeAssistant
 
@@ -25,6 +28,9 @@ from .hanwha_sunapi.auth import DigestAuthorizer
 from .wave_names import server_registry_id
 
 _LOGGER = logging.getLogger(__name__)
+PROXY_COOKIE = "hanwha_vision_proxy"
+_SESSIONS = "hanwha_vision_proxy_sessions"
+_SESSION_TTL = 12 * 60 * 60
 _HOP = {"connection", "keep-alive", "transfer-encoding", "content-length", "content-encoding"}
 _TEXT = ("text/", "application/javascript", "application/json", "application/xml")
 
@@ -75,6 +81,37 @@ def rewrite_text(body: str, device_id: str, origin: str) -> str:
         flags=re.IGNORECASE,
     )
     return rewritten
+
+
+def new_proxy_session(hass: HomeAssistant, user_id: str) -> dict[str, int | str]:
+    """Mint a cookie token for an admin. It is not a camera password."""
+    token = secrets.token_urlsafe(32)
+    sessions = hass.data.setdefault(_SESSIONS, {})
+    now = time.monotonic()
+    for key, item in list(sessions.items()):
+        if item["expires"] <= now:
+            sessions.pop(key, None)
+    sessions[token] = {"user_id": user_id, "expires": now + _SESSION_TTL}
+    return {"token": token, "max_age": _SESSION_TTL}
+
+
+async def proxy_allowed(hass: HomeAssistant, request) -> bool:
+    """True for an admin bearer token or a live panel cookie.
+
+    The camera page is loaded by an iframe, which cannot send Home Assistant's
+    bearer token. The cookie is issued only over the admin websocket.
+    """
+    if request.get(KEY_AUTHENTICATED):
+        user = request.get(KEY_HASS_USER)
+        return bool(user and user.is_admin and user.is_active)
+    token = request.cookies.get(PROXY_COOKIE)
+    if not token:
+        return False
+    session = hass.data.get(_SESSIONS, {}).get(token)
+    if not session or session["expires"] <= time.monotonic():
+        return False
+    user = await hass.auth.async_get_user(session["user_id"])
+    return bool(user and user.is_admin and user.is_active)
 
 
 def targets(hass: HomeAssistant) -> dict[str, ProxyTarget]:
@@ -171,7 +208,9 @@ class CameraProxyView(HomeAssistantView):
 
     url = "/api/hanwha_vision/proxy/{device_id}/{path:.*}"
     name = "api:hanwha_vision:proxy"
-    requires_auth = True
+    # An iframe cannot send the bearer token. The handler rejects anything
+    # that is not an admin bearer request or a live panel cookie.
+    requires_auth = False
 
     def __init__(self) -> None:
         self._sessions: dict[str, ClientSession] = {}
@@ -201,6 +240,8 @@ class CameraProxyView(HomeAssistantView):
         self, request: web.Request, device_id: str, path: str
     ) -> web.StreamResponse:
         hass: HomeAssistant = request.app["hass"]
+        if not await proxy_allowed(hass, request):
+            return web.Response(status=401, text="Unauthorized")
         target = targets(hass).get(device_id)
         cleaned = safe_proxy_path(path)
         if target is None or cleaned is None:
